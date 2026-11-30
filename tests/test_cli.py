@@ -48,6 +48,10 @@ def test_cli_preserves_order_when_calling_api(monkeypatch):
         (["--pass", "highlight"], "--highlight-name must be used together"),
         (["--highlight-name", "sum"], "--highlight-name must be used together"),
         (["--output", "graph.png"], "--output must end in .svg"),
+        (["--pass", "focus"], "--focus-node must be used together"),
+        (["--focus-hops", "0"], "--focus-hops requires --pass focus"),
+        (["--pass", "focus", "--focus-node", "split", "--focus-hops", "-1"],
+         "--focus-hops must be nonnegative"),
     ],
 )
 def test_cli_reports_invalid_arguments(flags, message, capsys):
@@ -63,3 +67,16 @@ def test_cli_reports_load_and_output_errors(split_ir, tmp_path, capsys):
     output = tmp_path / "missing" / "graph.svg"
     assert cli.main(["--model", str(split_ir), "--output", str(output)]) == 1
     assert "Output directory does not exist" in capsys.readouterr().err
+
+
+def test_cli_focuses_with_configurable_hop_limit(split_ir, tmp_path):
+    svg = tmp_path / "focused.svg"
+    assert cli.main([
+        "--model", str(split_ir), "--output", str(svg),
+        "--pass", "hide-constants", "--pass", "focus",
+        "--focus-node", "split", "--focus-hops", "0",
+    ]) == 0
+    result = ET.parse(svg)
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    assert len(result.findall(".//svg:g[@class='node']", ns)) == 1
+    assert result.findall(".//svg:g[@class='edge']", ns) == []

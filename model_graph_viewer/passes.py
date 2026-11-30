@@ -1,6 +1,6 @@
 """Visualization transformations over the portable graph."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from typing import Protocol
 
@@ -72,3 +72,46 @@ class HideConstants:
         graph.edges = remaining_edges
         for node_id in constants - connected_constants:
             del graph.nodes[node_id]
+
+
+class FocusNodes:
+    """Keep nodes within a hop limit of named operations."""
+
+    def __init__(self, names: Iterable[str], *, hops: int = 2) -> None:
+        self.names = frozenset((names,) if isinstance(names, str) else names)
+        if not self.names:
+            raise ValueError("Provide at least one node name to focus on.")
+        if hops < 0:
+            raise ValueError("Focus hops must be nonnegative.")
+        self.hops = hops
+
+    def apply(self, graph: Graph) -> None:
+        """Find neighbors in both directions and retain their original edges."""
+        visible = {
+            node_id for node_id, node in graph.nodes.items() if node.name in self.names
+        }
+        if not visible:
+            names = ", ".join(sorted(self.names))
+            raise ValueError(f"No nodes match focus names: {names}.")
+
+        neighbors: dict[int, set[int]] = defaultdict(set)
+        for edge in graph.edges:
+            neighbors[edge.from_node].add(edge.to_node)
+            neighbors[edge.to_node].add(edge.from_node)
+
+        queue = deque((node_id, 0) for node_id in visible)
+        while queue:
+            node_id, distance = queue.popleft()
+            if distance == self.hops:
+                continue
+            for connected in neighbors[node_id] - visible:
+                visible.add(connected)
+                queue.append((connected, distance + 1))
+
+        graph.nodes = {
+            node_id: node for node_id, node in graph.nodes.items() if node_id in visible
+        }
+        graph.edges = [
+            edge for edge in graph.edges
+            if edge.from_node in visible and edge.to_node in visible
+        ]

@@ -2,7 +2,7 @@ import pytest
 
 from model_graph_viewer.graph import Edge, Graph, HiddenConstant, Node
 from model_graph_viewer.openvino_loader import graph_from_openvino, load_openvino_graph
-from model_graph_viewer.passes import HideConstants, HighlightNodes, apply_passes
+from model_graph_viewer.passes import FocusNodes, HideConstants, HighlightNodes, apply_passes
 
 
 class AppendName:
@@ -133,3 +133,38 @@ def test_transforms_do_not_change_openvino_model_or_ir(split_ir):
     assert load_openvino_graph(split_ir).nodes == before.nodes
     assert split_ir.read_bytes() == xml
     assert split_ir.with_suffix(".bin").read_bytes() == binary
+
+
+def test_focus_keeps_an_original_port_neighborhood_in_both_directions():
+    graph = Graph(
+        [Node(i, "Add", name="seed" if i == 2 else str(i)) for i in range(5)],
+        [Edge(0, 0, 1, 0), Edge(1, 1, 2, 0), Edge(1, 0, 2, 1), Edge(2, 0, 3, 0),
+         Edge(3, 0, 4, 0)],
+    )
+
+    apply_passes(graph, [HighlightNodes(["seed"]), FocusNodes(["seed"], hops=1)])
+
+    assert set(graph.nodes) == {1, 2, 3}
+    assert graph.edges == [Edge(1, 1, 2, 0), Edge(1, 0, 2, 1), Edge(2, 0, 3, 0)]
+    assert graph.nodes[2].visualization.border_color == "red"
+
+
+def test_focus_zero_hops_keeps_all_exact_name_matches():
+    graph = Graph(
+        [Node(0, "Add", name="seed"), Node(1, "Add", name="seed"), Node(2, "Add", name="Seed")],
+        [Edge(0, 0, 1, 0), Edge(1, 0, 2, 0)],
+    )
+    apply_passes(graph, [FocusNodes(["seed"], hops=0)])
+    assert set(graph.nodes) == {0, 1}
+    assert graph.edges == [Edge(0, 0, 1, 0)]
+
+
+def test_focus_rejects_bad_options_and_missing_seeds():
+    with pytest.raises(ValueError, match="at least one node name"):
+        FocusNodes([])
+    with pytest.raises(ValueError, match="nonnegative"):
+        FocusNodes(["seed"], hops=-1)
+    graph = Graph([Node(0, "Parameter", name="input")], [])
+    with pytest.raises(ValueError, match="No nodes match focus names: seed"):
+        apply_passes(graph, [FocusNodes(["seed"])])
+    assert list(graph.nodes) == [0]
