@@ -2,6 +2,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
+from model_graph_viewer import renderer
 from model_graph_viewer.graph import Edge, Graph, Node
 from model_graph_viewer.passes import HideConstants, HighlightNodes, apply_passes
 from model_graph_viewer.renderer import RenderError, render_svg
@@ -62,3 +63,24 @@ def test_rejects_bad_output_paths(tmp_path):
         render_svg(graph, tmp_path / "output.xml")
     with pytest.raises(RenderError, match="Output directory does not exist"):
         render_svg(graph, tmp_path / "missing" / "output.svg")
+
+
+def test_compact_layout_preserves_directions_ports_and_metadata(tmp_path, monkeypatch):
+    monkeypatch.setattr(renderer, "_COMPACT_EDGE_THRESHOLD", 1)
+    graph = Graph(
+        [Node(0, "Split"), Node(1, "Add")],
+        [Edge(0, 0, 1, 1, (4,), dtype="f32"), Edge(0, 1, 1, 0)],
+    )
+
+    svg = ET.parse(render_svg(graph, tmp_path / "compact.svg"))
+    edges = svg.findall(".//svg:g[@class='edge']", SVG)
+
+    assert {edge.findtext("svg:title", namespaces=SVG) for edge in edges} == {
+        "n0:out_0->n1:in_1",
+        "n0:out_1->n1:in_0",
+    }
+    assert all(edge.find(".//svg:polygon", SVG) is not None for edge in edges)
+    assert any(
+        tag.get("{http://www.w3.org/1999/xlink}title") == "f32[4]"
+        for tag in edges[0].iter()
+    )

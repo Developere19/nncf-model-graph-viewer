@@ -20,6 +20,7 @@ _FILLS = {
     "MatMul": "#90CAF9",
     "Add": "#D6C8EE",
 }
+_COMPACT_EDGE_THRESHOLD = 1500
 
 
 class RenderError(ValueError):
@@ -46,7 +47,8 @@ def render_svg(graph: Graph, output: str | Path) -> Path:
     except ExecutableNotFound as error:
         raise RenderError("Graphviz 'dot' was not found on PATH.") from error
     except CalledProcessError as error:
-        raise RenderError(f"Graphviz could not render '{destination}': {error}") from error
+        message = f"Graphviz could not render '{destination}': {error}"
+        raise RenderError(message) from error
     except OSError as error:
         raise RenderError(f"Cannot write '{destination}': {error}") from error
     return destination
@@ -54,7 +56,15 @@ def render_svg(graph: Graph, output: str | Path) -> Path:
 
 def _build_dot(graph: Graph) -> graphviz.Digraph:
     dot = graphviz.Digraph(engine="dot", format="svg", strict=False)
-    dot.attr(rankdir="TB", splines="polyline", outputorder="edgesfirst")
+    compact = len(graph.edges) >= _COMPACT_EDGE_THRESHOLD
+    dot.attr(rankdir="TB", outputorder="edgesfirst")
+    if compact:
+        # Long skip connections across hundreds of ranks make detailed
+        # routing expensive. Tooltips also avoid extra ranks for edge labels.
+        dot.attr(splines="line", nslimit="0.01", nslimit1="1", mclimit="0.2")
+        dot.attr(remincross="false")
+    else:
+        dot.attr(splines="polyline")
     dot.node_attr.update(shape="plain", fontsize="10", fontname="Arial")
     dot.edge_attr.update(arrowsize="0.55", fontsize="9", fontname="Arial", color="#64748B")
 
@@ -68,25 +78,27 @@ def _build_dot(graph: Graph) -> graphviz.Digraph:
         inputs[node.node_id].update(
             constant.input_port for constant in node.visualization.hidden_constants
         )
-        input_ports = range(node.input_count) if node.input_count is not None else sorted(
-            inputs[node.node_id]
+        input_ports = (
+            range(node.input_count) if node.input_count is not None
+            else sorted(inputs[node.node_id])
         )
-        output_ports = range(
-            node.output_count
-        ) if node.output_count is not None else sorted(outputs[node.node_id])
+        output_ports = (
+            range(node.output_count) if node.output_count is not None
+            else sorted(outputs[node.node_id])
+        )
         dot.node(
             f"n{node.node_id}", id=f"node-{node.node_id}",
             label=_node_label(node, input_ports, output_ports),
         )
     for index, edge in enumerate(graph.edges):
-        label = None
+        attributes = {"id": f"edge-{index}"}
         if edge.shape is not None or edge.dtype is not None:
             label = graphviz.escape(_tensor_label(edge.dtype, edge.shape))
+            attributes["tooltip" if compact else "label"] = label
         dot.edge(
             f"n{edge.from_node}:out_{edge.from_port}",
             f"n{edge.to_node}:in_{edge.to_port}",
-            id=f"edge-{index}",
-            label=label,
+            **attributes,
         )
     return dot
 
@@ -139,5 +151,6 @@ def _tensor_label(dtype: str | None, shape: TensorShape) -> str:
     elif shape == "dynamic":
         dimensions = "[...]"
     else:
-        dimensions = "[" + ", ".join("?" if dim is None else str(dim) for dim in shape) + "]"
+        dimensions = ", ".join("?" if dim is None else str(dim) for dim in shape)
+        dimensions = f"[{dimensions}]"
     return f"{dtype or '?'}{dimensions}"
