@@ -68,3 +68,32 @@ def test_reports_invalid_input_paths(split_ir, tmp_path):
     corrupt.write_text("invalid XML", encoding="utf-8")
     with pytest.raises(ModelLoadError, match="Cannot read"):
         load_openvino_graph(corrupt)
+
+
+def test_extracts_operation_and_edge_metadata_from_serialized_ir(split_ir):
+    graph = load_openvino_graph(split_ir)
+    by_name = {node.name: node for node in graph.nodes.values()}
+    split = by_name["split"]
+    inputs = {edge.to_port: edge for edge in graph.edges if edge.to_node == split.node_id}
+
+    assert split.attributes["num_splits"] == "2"
+    assert inputs[0].shape == ("1..8", 4)
+    assert inputs[0].dtype == "f32"
+    assert inputs[1].shape == ()
+    assert inputs[1].dtype == "i64"
+    assert by_name["axis"].attributes == {"dtype": "i64", "shape": "[]"}
+
+
+@pytest.mark.parametrize(
+    ("partial_shape", "element_type", "shape", "dtype"),
+    [
+        (ov.PartialShape.dynamic(), ov.Type.dynamic, "dynamic", None),
+        (ov.PartialShape([-1, 4]), ov.Type.f32, (None, 4), "f32"),
+    ],
+)
+def test_dynamic_tensor_metadata(partial_shape, element_type, shape, dtype):
+    data = ops.parameter(partial_shape, element_type)
+    graph = graph_from_openvino(ov.Model([data.output(0)], [data]))
+
+    assert graph.edges[0].shape == shape
+    assert graph.edges[0].dtype == dtype

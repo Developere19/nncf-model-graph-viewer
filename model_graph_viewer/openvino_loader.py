@@ -4,7 +4,7 @@ from pathlib import Path
 
 import openvino as ov
 
-from .graph import Edge, Graph, Node
+from .graph import Edge, Graph, Node, TensorShape
 
 
 class ModelLoadError(ValueError):
@@ -42,7 +42,7 @@ def load_openvino_graph(
 
 
 def graph_from_openvino(model: ov.Model) -> Graph:
-    """Read node identities and source ports without compiling the model."""
+    """Read topology and display metadata without compiling the model."""
     operations = model.get_ordered_ops()
     ids = {op.get_instance_id(): index for index, op in enumerate(operations)}
     nodes = []
@@ -52,6 +52,7 @@ def graph_from_openvino(model: ov.Model) -> Graph:
             Node(
                 node_id,
                 operation.get_type_name(),
+                _operation_attributes(operation),
                 name=operation.get_friendly_name(),
                 input_count=operation.get_input_size(),
                 output_count=operation.get_output_size(),
@@ -65,7 +66,38 @@ def graph_from_openvino(model: ov.Model) -> Graph:
                     source.get_index(),
                     node_id,
                     port.get_index(),
+                    _tensor_shape(source.get_partial_shape()),
+                    dtype=_element_type(source),
                 )
             )
 
     return Graph(nodes, edges)
+
+
+def _operation_attributes(operation: ov.Node) -> dict[str, str]:
+    if operation.get_type_name() == "Constant":
+        # Use the output descriptor. Accessing Constant data can copy weights.
+        output = operation.output(0)
+        return {
+            "dtype": _element_type(output) or "unknown",
+            "shape": str(output.get_partial_shape()),
+        }
+    return {name: str(value) for name, value in operation.get_attributes().items()}
+
+
+def _tensor_shape(shape: ov.PartialShape) -> TensorShape:
+    if shape.rank.is_dynamic:
+        return "dynamic"
+    dimensions: list[int | str | None] = []
+    for dimension in shape:
+        if dimension.is_static:
+            dimensions.append(dimension.get_length())
+        else:
+            bounds = str(dimension)
+            dimensions.append(None if bounds == "?" else bounds)
+    return tuple(dimensions)
+
+
+def _element_type(output: ov.Output) -> str | None:
+    name = output.get_element_type().get_type_name()
+    return None if name == "dynamic" else name
