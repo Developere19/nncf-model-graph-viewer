@@ -7,6 +7,7 @@ name = "nncf-model-graph-viewer"
 version = "0.1.0"
 description = "Render OpenVINO model graphs with configurable visualization passes"
 requires-python = ">=3.12"
+dependencies = ["openvino>=2026.4.1,<2027"]
 
 [project.optional-dependencies]
 test = ["pytest>=9,<10"]
