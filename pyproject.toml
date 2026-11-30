@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nncf-model-graph-viewer"
+version = "0.1.0"
+description = "Render OpenVINO model graphs with configurable visualization passes"
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+test = ["pytest>=9,<10"]
+
+[tool.setuptools.packages.find]
+include = ["model_graph_viewer*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
