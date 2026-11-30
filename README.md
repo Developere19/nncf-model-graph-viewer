@@ -1,5 +1,180 @@
-# nncf-model-graph-viewer
-An extensible Python tool for visualising OpenVINO neural network graphs using configurable transformation passes and Graphviz.
+# OpenVINO Model Graph Viewer
+
+Turn an OpenVINO IR model into a port-aware SVG. Use the original graph to
+inspect operations and tensor connections, or apply visualization passes
+to highlight nodes, inline Constant metadata, and focus on a local neighborhood.
+
+## Getting started
+
+Install Python 3.12 or newer and [Graphviz](https://graphviz.org/download/).
+The Graphviz installer provides the `dot` executable. Make sure its
+installation directory is on `PATH`.
+
+From the repository root in PowerShell, create a virtual environment if you
+do not have one and confirm that Graphviz is available.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[test]"
+dot -V
+python -m pytest
+```
+
+Generate and visualize a small model.
+
+```powershell
+New-Item -ItemType Directory -Force .cache/svg
+python -m examples.generate_split_model --output .cache/models/split/split.xml
+python -m model_graph_viewer --model .cache/models/split/split.xml --output .cache/svg/split-before.svg
+python -m model_graph_viewer --model .cache/models/split/split.xml --output .cache/svg/split-after.svg --pass hide-constants --pass highlight --highlight-name combine_branches
+```
+
+Open the two SVGs in a browser. The Split operation sends output 1 to input 0
+of `combine_branches` and output 0 to input 1. In the transformed graph, two
+consumers display the same shared-bias ID at input 1.
+
+## CLI
+
+`python -m model_graph_viewer --help` shows the available options. An editable
+installation also provides the `model-graph-viewer` command.
+
+| Option | Behavior |
+|---|---|
+| `--model` | Path to an OpenVINO IR XML file. The loader looks for a BIN with the same base name. |
+| `--weights` | Optional path to a differently named or located BIN file. |
+| `--output` | Destination SVG path. Its parent directory must exist. |
+| `--pass highlight` | Red border on all exact matches. Supply one or more `--highlight-name` values. |
+| `--pass hide-constants` | Display Constant dtype and shape at the original consumer input. Add the Constant ID if distinct operations share it. |
+| `--pass focus` | Keep nearby operations around one or more exact `--focus-node` values. Set `--focus-hops` to change the default of 2. |
+
+Omit `--pass` for the full graph. Repeat `--pass` to specify the order. Repeated
+uses of the same pass on the CLI share that pass's options. The Python API
+accepts independently configured pass instances. Argument errors return exit
+code 2. Loading, transformation, and rendering errors return exit code 1.
+
+## Python API
+
+```python
+from model_graph_viewer.api import apply_passes, load_graph, render_svg
+from model_graph_viewer.passes import HideConstants, HighlightNodes
+
+graph = load_graph(".cache/models/split/split.xml")
+render_svg(graph, ".cache/svg/api-before.svg")
+apply_passes(graph, [HideConstants(), HighlightNodes(["combine_branches"])])
+render_svg(graph, ".cache/svg/api-after.svg")
+```
+
+`visualize(model, output, weights=..., passes=...)` runs all three stages and
+returns the output path. The pass pipeline edits the loaded visualization
+graph in place. To retain a baseline, render it first or load another graph.
+The source IR and the OpenVINO model remain unchanged.
+
+## Examples
+
+| OpenVINO model | SVGs | What to inspect |
+|---|---|---|
+| Generated Split with shared bias | [Baseline](examples/svg/split-before.svg) · [Required passes](examples/svg/split-after.svg) | Parallel ports, dynamic dimensions, shared Constants, and red highlighting. |
+| Intel person-detection-0202 FP16 | [Baseline](examples/svg/detector-before.svg) · [Required passes](examples/svg/detector-after.svg) | Convolution branches and Constant metadata, with `Multiply_8742` highlighted. |
+| TinyLlama-1.1B-Chat-v1.0 FP16 | [Baseline](examples/svg/tinyllama-before.svg) · [Required passes](examples/svg/tinyllama-after.svg) · [Focused view](examples/svg/tinyllama-focus.svg) | The full decoder graph and the neighborhood of its first query projection. |
+
+### Download and reproduce the pretrained examples
+
+The detector uses the FP16 IR from the [OpenVINO Open Model Zoo 2023.0
+release](https://docs.openvino.ai/2024/notebooks/person-tracking-with-output.html#load-model).
+TinyLlama uses [OpenVINO's published FP16 IR at revision
+`88a9e6b`](https://huggingface.co/OpenVINO/TinyLlama-1.1B-Chat-v1.0-fp16-ov/tree/88a9e6b).
+Its BIN download is about 2.2 GB.
+
+```powershell
+New-Item -ItemType Directory -Force -Path .cache/models/person-detection-0202, .cache/models/tinyllama, .cache/svg
+$detectorSource = 'https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0/models_bin/1/person-detection-0202/FP16'
+$llamaSource = 'https://huggingface.co/OpenVINO/TinyLlama-1.1B-Chat-v1.0-fp16-ov/resolve/88a9e6b'
+
+curl.exe --fail --location --retry 2 "$detectorSource/person-detection-0202.xml" --output .cache/models/person-detection-0202/person-detection-0202.xml
+curl.exe --fail --location --retry 2 "$detectorSource/person-detection-0202.bin" --output .cache/models/person-detection-0202/person-detection-0202.bin
+curl.exe --fail --location --retry 2 "$llamaSource/openvino_model.xml" --output .cache/models/tinyllama/openvino_model.xml
+curl.exe --fail --location --retry 2 "$llamaSource/openvino_model.bin" --output .cache/models/tinyllama/openvino_model.bin
+
+$detector = '.cache/models/person-detection-0202/person-detection-0202.xml'
+$llama = '.cache/models/tinyllama/openvino_model.xml'
+$projection = '__module.model.layers.0.self_attn.q_proj/ov_ext::linear/MatMul'
+
+python -m model_graph_viewer --model $detector --output .cache/svg/detector-before.svg
+python -m model_graph_viewer --model $detector --output .cache/svg/detector-after.svg --pass hide-constants --pass highlight --highlight-name Multiply_8742
+python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-before.svg
+python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-after.svg --pass hide-constants --pass highlight --highlight-name $projection
+python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-focus.svg --pass hide-constants --pass highlight --highlight-name $projection --pass focus --focus-node $projection
+```
+
+Compare these SHA-256 values with `Get-FileHash -Algorithm SHA256 <path>`.
+
+| File | SHA-256 |
+|---|---|
+| Detector XML | `50fff87826a372356b33010a4b8a0676019118ca06d7f78317156bb044426aac` |
+| Detector BIN | `11599bdd44bf863d7d1783ed99b2bc406e7d6588ecd5b5ce8381e366cc634914` |
+| TinyLlama XML | `86e594d53e12ebe7ea85335828e363e8f550dadb661b99f7b3c2e59b6b604a10` |
+| TinyLlama BIN | `f2e830359ae60f25f3aaeea3a5207c5f5dedee0661dad32b9d679a00d6f3068f` |
+
+You can also export the original model with
+`optimum-cli export openvino --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --weight-format fp16 OUTPUT_DIR`.
+Exporter versions can change topology and operation names. The checked-in
+SVGs and benchmark counts use the pinned publish of the IR above.
+[Optimum Intel export documentation](https://huggingface.co/docs/optimum-intel/openvino/export)
+
+### TinyLlama in Netron
+
+Netron 9.3.8 showed its large-graph layout notice for this IR. Its OpenVINO
+parser exposed 1,964 display operations, including 22 similarly named query
+projections across 22 decoder layers. The first projection takes one input from
+input-layer normalization and another from a weight `Convert` node.
+
+The [before view](examples/svg/tinyllama-after.svg) contains 1,957 operations
+and 2,477 connections after the two required passes. The
+[focused view](examples/svg/tinyllama-focus.svg) keeps 10 operations and 9
+connections within two hops of the first query projection. That small view
+makes it possible to trace the normalization and weight-conversion inputs
+while retaining the original port numbers.
+
+## Architecture and extension points
+
+| Location | Responsibility |
+|---|---|
+| `model_graph_viewer/graph.py` | Portable node, port, tensor metadata, and graph validity rules. |
+| `model_graph_viewer/openvino_loader.py` | Read IR and translate OpenVINO operations and output tensors into the graph. |
+| `model_graph_viewer/passes.py` | Run graph transformations in user-specified order and validate the graph after each one. |
+| `model_graph_viewer/renderer.py` | Map graph data and display metadata to Graphviz and write an SVG. |
+| `model_graph_viewer/api.py` and `cli.py` | Compose the library stages and turn command-line arguments into pass instances. |
+| `tests/` and `examples/` | Offline tests, model generation, benchmark runner, and submission SVGs. |
+
+Names are display and selection data. Nodes have graph-local integer IDs so
+operations with duplicate names remain distinct. The loader follows each
+operation's input to its producer and records both port indices. Two
+connections between the same operations can therefore reach different
+inputs and remain separate in the SVG.
+
+Constant hiding counts distinct consumers in one edge scan, then filters
+edges and adds port-specific annotations in a second scan. It runs in
+linear time in the size of the graph. Tensor metadata comes from output
+descriptors and Constant payloads are never copied. The focus pass builds
+adjacency once and uses multi-source breadth-first search. It preserves
+every original edge between retained operations, including parallel edges.
+The passes share the mutable graph, which avoids copying the complete graph
+between stages.
+
+To extend the pipeline, implement `apply(graph: Graph) -> None` and pass an
+instance to `apply_passes` or `visualize`. To add a format, write an adapter
+that produces the existing `Graph` from that format's operations, ports, and
+metadata, then wire it into the API's model selection. The passes and
+renderer can consume the new graph directly.
+
+## Testing
+
+Run `python -m pytest` from the repository root. Tests build small OpenVINO
+models locally and require `dot` on `PATH`. Coverage includes malformed IR,
+dynamic shape metadata, parallel connections, pass ordering, shared
+Constants, output errors, and end-to-end SVG from the Python API and CLI.
+SVG tests verify structure, ports, and styles without pixel snapshots.
 
 ## Benchmarks
 
@@ -35,3 +210,15 @@ python -m examples.benchmark --model $detector --output .cache/benchmarks/detect
 python -m examples.benchmark --model $detector --output .cache/benchmarks/detector-after.svg --hide-constants --highlight-name Multiply_8742
 python -m examples.benchmark --synthetic-nodes 5000 --output .cache/benchmarks/synthetic.svg
 ```
+
+## Known limitations
+
+- The loader visualizes top-level OpenVINO IR operations. A control-flow
+  operation appears as one node with its exposed ports. Nested bodies are
+  outside the current view.
+- At 1,500 visible edges or more, the renderer uses straight edge routing
+  and puts tensor metadata in hover tooltips. This keeps the full TinyLlama
+  graph practical to generate. Dense regions can still contain overlapping
+  connections and require zooming. Use the focus pass for local inspection.
+- Graphviz versions and fonts can change node placement. Check graph counts,
+  edges, and attributes when reproducing SVGs on another machine.
