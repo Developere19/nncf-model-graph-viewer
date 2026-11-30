@@ -19,3 +19,16 @@ def apply_passes(graph: Graph, passes: Iterable[GraphPass] = ()) -> Graph:
         transformation.apply(graph)
         graph.validate()
     return graph
+
+
+class HighlightNodes:
+    """Mark each node whose name exactly matches a configured name."""
+
+    def __init__(self, names: Iterable[str]) -> None:
+        self.names = frozenset((names,) if isinstance(names, str) else names)
+
+    def apply(self, graph: Graph) -> None:
+        """Set a red border on matching nodes."""
+        for node in graph.nodes.values():
+            if node.name in self.names:
+                node.visualization.border_color = "red"
