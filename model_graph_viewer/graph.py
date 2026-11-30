@@ -9,11 +9,22 @@ from typing import Literal
 type TensorShape = tuple[int | str | None, ...] | Literal["dynamic"] | None
 
 
+@dataclass(frozen=True, slots=True)
+class HiddenConstant:
+    """Tensor metadata shown at a consumer input after hiding its edge."""
+
+    input_port: int
+    shape: TensorShape
+    dtype: str | None
+    shared_node_id: int | None = None
+
+
 @dataclass(slots=True)
 class Visualization:
     """Display properties that are separate from operation attributes."""
 
     border_color: str | None = None
+    hidden_constants: list[HiddenConstant] = field(default_factory=list)
 
 
 @dataclass(slots=True)

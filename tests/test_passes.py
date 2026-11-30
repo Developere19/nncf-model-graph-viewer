@@ -1,7 +1,8 @@
 import pytest
 
-from model_graph_viewer.graph import Edge, Graph, Node
-from model_graph_viewer.passes import HighlightNodes, apply_passes
+from model_graph_viewer.graph import Edge, Graph, HiddenConstant, Node
+from model_graph_viewer.openvino_loader import graph_from_openvino, load_openvino_graph
+from model_graph_viewer.passes import HideConstants, HighlightNodes, apply_passes
 
 
 class AppendName:
@@ -56,3 +57,79 @@ def test_highlight_matches_every_exact_name_and_keeps_other_metadata():
         "red", "red", "blue", None
     ]
     assert graph.nodes[2].attributes == {"broadcast": "numpy"}
+
+
+def test_hides_constants_and_annotates_every_consumer_port():
+    graph = Graph(
+        [
+            Node(0, "Parameter"),
+            Node(1, "Constant"),
+            Node(2, "Constant"),
+            Node(3, "Add"),
+            Node(4, "Add"),
+        ],
+        [
+            Edge(0, 0, 3, 0),
+            Edge(1, 0, 3, 2, (), dtype="i64"),
+            Edge(2, 0, 3, 1, (4,), dtype="f32"),
+            Edge(2, 0, 4, 1, (4,), dtype="f32"),
+            Edge(3, 0, 4, 0),
+        ],
+    )
+
+    apply_passes(graph, [HideConstants(), HideConstants()])
+
+    assert set(graph.nodes) == {0, 3, 4}
+    assert graph.edges == [Edge(0, 0, 3, 0), Edge(3, 0, 4, 0)]
+    assert graph.nodes[3].visualization.hidden_constants == [
+        HiddenConstant(2, (), "i64"),
+        HiddenConstant(1, (4,), "f32", 2),
+    ]
+    assert graph.nodes[4].visualization.hidden_constants == [
+        HiddenConstant(1, (4,), "f32", 2)
+    ]
+
+
+def test_multiple_ports_on_one_consumer_are_not_shared():
+    graph = Graph(
+        [Node(0, "Constant"), Node(1, "Add")],
+        [Edge(0, 0, 1, 0), Edge(0, 0, 1, 1)],
+    )
+
+    apply_passes(graph, [HideConstants()])
+
+    assert graph.nodes[1].visualization.hidden_constants == [
+        HiddenConstant(0, None, None),
+        HiddenConstant(1, None, None),
+    ]
+
+
+def test_constant_with_a_remaining_connection_stays_visible():
+    graph = Graph(
+        [Node(0, "Parameter"), Node(1, "Constant"), Node(2, "Add")],
+        [Edge(0, 0, 1, 0), Edge(1, 0, 2, 0)],
+    )
+
+    apply_passes(graph, [HideConstants()])
+
+    assert set(graph.nodes) == {0, 1, 2}
+    assert graph.edges == [Edge(0, 0, 1, 0)]
+
+
+def test_transforms_do_not_change_openvino_model_or_ir(split_ir):
+    import openvino as ov
+
+    xml = split_ir.read_bytes()
+    binary = split_ir.with_suffix(".bin").read_bytes()
+    model = ov.Core().read_model(split_ir)
+    before = graph_from_openvino(model)
+
+    apply_passes(
+        graph_from_openvino(model), [HideConstants(), HighlightNodes(["split"])]
+    )
+
+    assert graph_from_openvino(model).nodes == before.nodes
+    assert graph_from_openvino(model).edges == before.edges
+    assert load_openvino_graph(split_ir).nodes == before.nodes
+    assert split_ir.read_bytes() == xml
+    assert split_ir.with_suffix(".bin").read_bytes() == binary
