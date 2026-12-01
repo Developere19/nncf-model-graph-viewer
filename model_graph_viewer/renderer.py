@@ -2,18 +2,23 @@
 
 from collections import defaultdict
 from html import escape
+from math import isfinite
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
-from typing import Literal
+from time import monotonic
+from typing import BinaryIO, Literal
+from xml.etree import ElementTree as ET
 
 import graphviz
-from graphviz.backend import CalledProcessError, ExecutableNotFound
 
 from .graph import Graph, HiddenConstant, Node, TensorShape, format_tensor_shape
 from .svg_routing import route_layered_svg
 
 
-type Routing = Literal["routed", "compact"]
+type Routing = Literal["routed", "compact", "polyline"]
+ROUTING_MODES = ("routed", "compact", "polyline")
+DEFAULT_TIMEOUT = 120.0
 
 
 _FILLS = {
@@ -25,7 +30,8 @@ _FILLS = {
     "MatMul": "#90CAF9",
     "Add": "#D6C8EE",
 }
-_COMPACT_EDGE_THRESHOLD = 1500
+_LAYERED_EDGE_THRESHOLD = 1500
+_LAYERED_NODE_THRESHOLD = 512
 
 
 class RenderError(ValueError):
@@ -33,7 +39,8 @@ class RenderError(ValueError):
 
 
 def render_svg(
-    graph: Graph, output: str | Path, *, routing: Routing = "routed"
+    graph: Graph, output: str | Path, *,
+    routing: Routing = "routed", timeout: float = DEFAULT_TIMEOUT,
 ) -> Path:
     """Render a directed graph and atomically replace the destination SVG."""
     destination = Path(output)
@@ -41,29 +48,59 @@ def render_svg(
         raise RenderError(f"Expected an .svg output path, got '{destination}'.")
     if not destination.parent.is_dir():
         raise RenderError(f"Output directory does not exist: '{destination.parent}'.")
-    if routing not in ("routed", "compact"):
+    if routing not in ROUTING_MODES:
         raise RenderError(f"Unknown routing mode: '{routing}'.")
+    if (
+        isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+        or not isfinite(timeout) or timeout <= 0
+    ):
+        raise RenderError("Render timeout must be a positive, finite number of seconds.")
 
+    deadline = monotonic() + timeout
     graph.validate()
-    large = len(graph.edges) >= _COMPACT_EDGE_THRESHOLD
-    dot = _build_dot(graph, straight=large or routing == "compact")
+    # A deep sparse graph can be costly even with relatively few edges.
+    layered = routing == "routed" and (
+        len(graph.edges) >= _LAYERED_EDGE_THRESHOLD
+        or len(graph.nodes) >= _LAYERED_NODE_THRESHOLD
+    )
+    dot = _build_dot(graph, straight=layered or routing == "compact")
     try:
         with TemporaryDirectory(prefix=".graph-", dir=destination.parent) as temp:
-            svg = Path(temp).resolve() / "graph.svg"
-            dot.render(
-                filename="graph.gv", directory=svg.parent, outfile=svg, cleanup=True
-            )
-            if large and routing == "routed":
-                route_layered_svg(svg)
+            svg = Path(temp) / "graph.svg"
+            source = dot.source.encode("utf-8")
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            with svg.open("wb") as stream:
+                _run_dot(source, stream, remaining)
+            if layered:
+                route_layered_svg(svg, deadline=deadline)
+            if monotonic() >= deadline:
+                raise TimeoutError
             svg.replace(destination)
-    except ExecutableNotFound as error:
-        raise RenderError("Graphviz 'dot' was not found on PATH.") from error
-    except CalledProcessError as error:
-        message = f"Graphviz could not render '{destination}': {error}"
-        raise RenderError(message) from error
+    except (TimeoutError, subprocess.TimeoutExpired) as error:
+        raise RenderError(
+            f"Render timed out after {timeout:g}s for '{destination}'. "
+            "Increase the timeout or select compact routing."
+        ) from error
+    except subprocess.CalledProcessError as error:
+        details = (error.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise RenderError(f"Graphviz could not render '{destination}': {details}") from error
+    except ET.ParseError as error:
+        raise RenderError(f"Graphviz returned invalid SVG for '{destination}': {error}") from error
     except OSError as error:
         raise RenderError(f"Cannot write '{destination}': {error}") from error
     return destination
+
+
+def _run_dot(source: bytes, stream: BinaryIO, timeout: float) -> None:
+    try:
+        subprocess.run(
+            ["dot", "-Tsvg"], input=source, stdout=stream, stderr=subprocess.PIPE,
+            timeout=timeout, check=True,
+        )
+    except FileNotFoundError as error:
+        raise RenderError("Graphviz 'dot' was not found on PATH.") from error
 
 
 def _build_dot(graph: Graph, *, straight: bool = False) -> graphviz.Digraph:

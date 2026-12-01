@@ -1,5 +1,6 @@
 from xml.etree import ElementTree as ET
 import re
+import subprocess
 
 import pytest
 
@@ -81,7 +82,6 @@ def test_rejects_bad_output_paths(tmp_path):
 
 
 def test_compact_layout_preserves_directions_ports_and_metadata(tmp_path, monkeypatch):
-    monkeypatch.setattr(renderer, "_COMPACT_EDGE_THRESHOLD", 1)
     graph = Graph(
         [Node(0, "Split"), Node(1, "Add")],
         [Edge(0, 0, 1, 1, (4,), dtype="f32"), Edge(0, 1, 1, 0)],
@@ -102,7 +102,7 @@ def test_compact_layout_preserves_directions_ports_and_metadata(tmp_path, monkey
 
 
 def test_large_routing_detours_skip_edge_around_unrelated_node(tmp_path, monkeypatch):
-    monkeypatch.setattr(renderer, "_COMPACT_EDGE_THRESHOLD", 1)
+    monkeypatch.setattr(renderer, "_LAYERED_NODE_THRESHOLD", 3)
     graph = Graph(
         [Node(i, "Add", name=f"operation/{i}") for i in range(3)],
         [Edge(0, 0, 1, 0), Edge(1, 0, 2, 0), Edge(0, 0, 2, 1)],
@@ -140,3 +140,19 @@ def test_large_routing_detours_skip_edge_around_unrelated_node(tmp_path, monkeyp
     assert points(routed.find(arrow_query, SVG).attrib["points"])[1] == (
         points(compact.find(arrow_query, SVG).attrib["points"])[1]
     )
+
+
+def test_timeout_reports_failure_and_preserves_existing_svg(tmp_path, monkeypatch):
+    def slow_dot(command, *, input, stdout, stderr, timeout, check):
+        assert command == ["dot", "-Tsvg"]
+        assert 0 < timeout <= 1
+        stdout.write(b"<partial")
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(renderer.subprocess, "run", slow_dot)
+    output = tmp_path / "existing.svg"
+    output.write_text("original", encoding="utf-8")
+    with pytest.raises(RenderError, match="timed out after 1s"):
+        render_svg(Graph([Node(0, "Parameter")], []), output, timeout=1)
+    assert output.read_text(encoding="utf-8") == "original"
+    assert list(tmp_path.iterdir()) == [output]

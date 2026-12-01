@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from math import hypot
 from pathlib import Path
 from re import findall
+from time import monotonic
 from xml.etree import ElementTree as ET
 
 
@@ -47,7 +48,7 @@ class _Rank:
         return left if x - left <= right - x else right
 
 
-def route_layered_svg(path: Path) -> None:
+def route_layered_svg(path: Path, *, deadline: float) -> None:
     """Detour obstructed forward edges through the gutters between node ranks."""
     document = ET.parse(path)
     graph = document.find(f"{_SVG}g[@class='graph']")
@@ -56,6 +57,8 @@ def route_layered_svg(path: Path) -> None:
         box.name: index for index, rank in enumerate(ranks) for box in rank.boxes
     }
     for edge_index, edge in enumerate(graph.findall(f"{_SVG}g[@class='edge']")):
+        if monotonic() >= deadline:
+            raise TimeoutError
         curve = edge.find(f".//{_SVG}path")
         arrow = edge.find(f".//{_SVG}polygon")
         if curve is None or arrow is None:

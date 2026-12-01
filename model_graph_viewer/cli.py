@@ -3,10 +3,12 @@
 import argparse
 import sys
 from collections.abc import Sequence
+from math import isfinite
 from pathlib import Path
 
 from .api import visualize
 from .passes import FocusNodes, GraphPass, HideConstants, HighlightNodes
+from .renderer import DEFAULT_TIMEOUT, ROUTING_MODES
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -16,8 +18,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--weights", type=Path, help="Override the model's sibling BIN")
     parser.add_argument("--output", type=Path, required=True, help="Destination SVG file")
     parser.add_argument(
-        "--routing", choices=("routed", "compact"), default="routed",
-        help="Edge routing mode. Compact uses straight lines.",
+        "--routing", choices=ROUTING_MODES, default="routed",
+        help="Edge routing mode. Compact uses straight lines; polyline uses native dot.",
+    )
+    parser.add_argument(
+        "--timeout", type=float, default=DEFAULT_TIMEOUT, metavar="SECONDS",
+        help="Time limit for layout and SVG export (default: %(default)s seconds).",
     )
     parser.add_argument(
         "--pass",
@@ -41,6 +47,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     options = parser.parse_args(argv)
     if options.output.suffix.lower() != ".svg":
         parser.error("--output must end in .svg.")
+    if not isfinite(options.timeout) or options.timeout <= 0:
+        parser.error("--timeout must be a positive, finite number of seconds.")
     if ("highlight" in options.passes) != bool(options.highlight_name):
         parser.error("--pass highlight and --highlight-name must be used together.")
     if ("focus" in options.passes) != bool(options.focus_node):
@@ -63,7 +71,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         visualize(
             options.model, options.output, weights=options.weights,
-            passes=passes, routing=options.routing,
+            passes=passes, routing=options.routing, timeout=options.timeout,
         )
     except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)

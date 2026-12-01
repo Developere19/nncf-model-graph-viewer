@@ -27,14 +27,16 @@ def test_module_cli_generates_a_transformed_svg(split_ir, tmp_path):
 def test_cli_preserves_order_when_calling_api(monkeypatch):
     seen = []
 
-    def fake_visualize(model, output, *, weights, passes, routing):
-        assert routing == "routed"
+    def fake_visualize(model, output, *, weights, passes, routing, timeout):
+        assert routing == "polyline"
+        assert timeout == 2.5
         seen.extend(passes)
 
     monkeypatch.setattr(cli, "visualize", fake_visualize)
 
     assert cli.main([
         "--model", "input.xml", "--output", "output.svg",
+        "--routing", "polyline", "--timeout", "2.5",
         "--pass", "highlight", "--pass", "hide-constants", "--highlight-name", "node",
     ]) == 0
     assert [type(transformation) for transformation in seen] == [
@@ -49,6 +51,8 @@ def test_cli_preserves_order_when_calling_api(monkeypatch):
         (["--pass", "highlight"], "--highlight-name must be used together"),
         (["--highlight-name", "sum"], "--highlight-name must be used together"),
         (["--output", "graph.png"], "--output must end in .svg"),
+        (["--timeout", "nan"], "--timeout must be a positive"),
+        (["--timeout", "0"], "--timeout must be a positive"),
         (["--pass", "focus"], "--focus-node must be used together"),
         (["--focus-hops", "0"], "--focus-hops requires --pass focus"),
         (["--pass", "focus", "--focus-node", "split", "--focus-hops", "-1"],
