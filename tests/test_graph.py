@@ -1,6 +1,6 @@
 import pytest
 
-from model_graph_viewer.graph import Edge, Graph, Node
+from model_graph_viewer.graph import Edge, Graph, HiddenConstant, Node, Visualization
 
 
 def test_parallel_edges_preserve_ports_and_duplicate_names():
@@ -46,3 +46,29 @@ def test_validates_changes_to_graph():
     del graph.nodes[0]
     with pytest.raises(ValueError, match="missing node 0"):
         graph.validate()
+
+
+def test_graph_rejects_multiple_producers_at_one_input():
+    nodes = [Node(0, "Parameter"), Node(1, "Parameter"), Node(2, "Relu", input_count=1)]
+    with pytest.raises(ValueError, match="Multiple values for input port 0 on node 2"):
+        Graph(nodes, [Edge(0, 0, 2, 0), Edge(1, 0, 2, 0)])
+
+
+@pytest.mark.parametrize("port", [-1, 4, 0.5])
+def test_graph_rejects_hidden_annotations_for_invalid_ports(port):
+    hidden = Visualization(hidden_constants=[HiddenConstant(port, None, None)])
+    with pytest.raises(ValueError, match="Invalid input port"):
+        Graph([Node(0, "Add", input_count=1, visualization=hidden)], [])
+
+
+def test_graph_rejects_hidden_annotation_on_a_connected_input():
+    hidden = Visualization(hidden_constants=[HiddenConstant(0, None, None)])
+    nodes = [Node(0, "Parameter"), Node(1, "Add", input_count=1, visualization=hidden)]
+    with pytest.raises(ValueError, match="Multiple values for input port 0 on node 1"):
+        Graph(nodes, [Edge(0, 0, 1, 0)])
+
+
+def test_graph_rejects_two_hidden_annotations_at_one_input():
+    hidden = Visualization(hidden_constants=[HiddenConstant(0, None, None)] * 2)
+    with pytest.raises(ValueError, match="Multiple values for input port 0 on node 0"):
+        Graph([Node(0, "Add", input_count=1, visualization=hidden)], [])
