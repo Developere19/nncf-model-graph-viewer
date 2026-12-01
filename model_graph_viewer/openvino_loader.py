@@ -4,7 +4,7 @@ from pathlib import Path
 
 import openvino as ov
 
-from .graph import Edge, Graph, Node, TensorShape
+from .graph import Edge, Graph, Node, TensorShape, format_tensor_shape
 
 
 class ModelLoadError(ValueError):
@@ -75,14 +75,19 @@ def graph_from_openvino(model: ov.Model) -> Graph:
 
 
 def _operation_attributes(operation: ov.Node) -> dict[str, str]:
-    if operation.get_type_name() == "Constant":
+    operation_type = operation.get_type_name()
+    if operation_type == "Constant":
         # Use the output descriptor. Accessing Constant data can copy weights.
         output = operation.output(0)
         return {
             "dtype": _element_type(output) or "unknown",
-            "shape": str(output.get_partial_shape()),
+            "shape": format_tensor_shape(_tensor_shape(output.get_partial_shape())),
         }
-    return {name: str(value) for name, value in operation.get_attributes().items()}
+    attributes = {name: str(value) for name, value in operation.get_attributes().items()}
+    if operation_type == "Parameter":
+        shape = _tensor_shape(operation.output(0).get_partial_shape())
+        attributes["shape"] = format_tensor_shape(shape)
+    return attributes
 
 
 def _tensor_shape(shape: ov.PartialShape) -> TensorShape:

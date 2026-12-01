@@ -9,6 +9,16 @@ from typing import Literal
 type TensorShape = tuple[int | str | None, ...] | Literal["dynamic"] | None
 
 
+def format_tensor_shape(shape: TensorShape) -> str:
+    """Render a shape without conflating unknown rank, missing shape, and scalar."""
+    if shape is None:
+        return "shape unavailable"
+    if shape == "dynamic":
+        return "[...]"
+    dimensions = ", ".join("?" if dim is None else str(dim) for dim in shape)
+    return f"[{dimensions}]"
+
+
 @dataclass(frozen=True, slots=True)
 class HiddenConstant:
     """Tensor metadata shown at a consumer input after hiding its edge."""

@@ -77,6 +77,7 @@ def test_extracts_operation_and_edge_metadata_from_serialized_ir(split_ir):
     inputs = {edge.to_port: edge for edge in graph.edges if edge.to_node == split.node_id}
 
     assert split.attributes["num_splits"] == "2"
+    assert by_name["data"].attributes["shape"] == "[1..8, 4]"
     assert inputs[0].shape == ("1..8", 4)
     assert inputs[0].dtype == "f32"
     assert inputs[1].shape == ()
@@ -85,15 +86,17 @@ def test_extracts_operation_and_edge_metadata_from_serialized_ir(split_ir):
 
 
 @pytest.mark.parametrize(
-    ("partial_shape", "element_type", "shape", "dtype"),
+    ("partial_shape", "element_type", "shape", "dtype", "display"),
     [
-        (ov.PartialShape.dynamic(), ov.Type.dynamic, "dynamic", None),
-        (ov.PartialShape([-1, 4]), ov.Type.f32, (None, 4), "f32"),
+        (ov.PartialShape.dynamic(), ov.Type.dynamic, "dynamic", None, "[...]"),
+        (ov.PartialShape([-1, 4]), ov.Type.f32, (None, 4), "f32", "[?, 4]"),
+        (ov.PartialShape([]), ov.Type.f32, (), "f32", "[]"),
     ],
 )
-def test_dynamic_tensor_metadata(partial_shape, element_type, shape, dtype):
+def test_tensor_shapes_on_nodes_and_edges(partial_shape, element_type, shape, dtype, display):
     data = ops.parameter(partial_shape, element_type)
     graph = graph_from_openvino(ov.Model([data.output(0)], [data]))
 
     assert graph.edges[0].shape == shape
     assert graph.edges[0].dtype == dtype
+    assert graph.nodes[0].attributes["shape"] == display

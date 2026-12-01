@@ -9,7 +9,7 @@ from typing import Literal
 import graphviz
 from graphviz.backend import CalledProcessError, ExecutableNotFound
 
-from .graph import Graph, HiddenConstant, Node, TensorShape
+from .graph import Graph, HiddenConstant, Node, TensorShape, format_tensor_shape
 from .svg_routing import route_layered_svg
 
 
@@ -165,10 +165,5 @@ def _constant_label(constant: HiddenConstant) -> str:
 
 def _tensor_label(dtype: str | None, shape: TensorShape) -> str:
     if shape is None:
-        dimensions = " (shape unavailable)"
-    elif shape == "dynamic":
-        dimensions = "[...]"
-    else:
-        dimensions = ", ".join("?" if dim is None else str(dim) for dim in shape)
-        dimensions = f"[{dimensions}]"
-    return f"{dtype or '?'}{dimensions}"
+        return f"{dtype or '?'} ({format_tensor_shape(shape)})"
+    return f"{dtype or '?'}{format_tensor_shape(shape)}"
