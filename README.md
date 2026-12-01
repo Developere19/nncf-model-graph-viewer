@@ -88,19 +88,20 @@ flowchart TD
     Passes --> Renderer["SVG renderer (renderer.py)"]
     Renderer -->|"lays out DOT"| Dot["Graphviz dot"]
     Dot -->|"large routed graphs"| Router["Edge detours (svg_routing.py)"]
-    Dot -->|"other rendering paths"| Output["SVG file"]
-    Router --> Output
+    Dot -->|"other rendering paths"| Outline["Round node corners (renderer.py)"]
+    Router --> Outline
+    Outline --> Output["SVG file"]
 ```
 
 The loader assigns graph-local integer IDs independently of operation names. Each edge stores both port indices and available tensor metadata. A consumer input holds one value, expressed as a visible edge or an inline Constant annotation. Unknown rank (`[...]`), unknown dimensions (`?`), bounded dimensions such as `1..8`, and scalars (`[]`) are represented distinctly. The pass runner validates the graph after each in-place transformation.
 
 ## Edge routing
 
-The default `--routing routed` mode uses native Graphviz polylines on smaller graphs. With at least **512 nodes or 1,500 visible edges**, it uses a bounded Graphviz layout and adjusts obstructed forward edges in the resulting SVG.
+The default `--routing routed` mode uses native Graphviz splines on smaller graphs. With at least **512 nodes or 1,500 visible edges**, it uses a bounded Graphviz layout and adjusts obstructed forward edges in the resulting SVG.
 
 1. **Group node boxes into ranks.** Read the SVG bounding boxes and merge overlapping vertical spans into bands. The gaps between bands provide space for horizontal segments.
 2. **Detect obstructions.** Clip the straight edge to a candidate box's vertical span and check whether the resulting horizontal interval intersects the box. The endpoints' own boxes are excluded.
-3. **Choose lanes greedily.** In each intervening rank, pick the nearest clear vertical lane to the straight path at mid-rank, with two points of clearance from node boxes. Connect lanes in the gaps while retaining the source attachment and arrow tip.
+3. **Choose lanes greedily.** In each intervening rank, pick the nearest clear vertical lane to the straight path at mid-rank, with two points of clearance from node boxes. Connect lanes in the gaps, rounding bends within those gaps while retaining the source attachment and arrow tip.
 
 | SVG | Directed edges | Edges crossing an unrelated node box, straight | Routed |
 |---|---:|---:|---:|
@@ -108,7 +109,7 @@ The default `--routing routed` mode uses native Graphviz polylines on smaller gr
 | TinyLlama transformed | 2,477 | 884 | 0 |
 | Deep residual benchmark | 1,348 | 449 | 0 |
 
-An edge counts once when any segment intersects an unrelated node rectangle inset by two points to exclude border contact. The TinyLlama comparison uses the straight-line SVGs from commit `92a0fb9`. All directed port connections were preserved.
+Each edge counts once if any segment intersects an unrelated node rectangle inset by two points to exclude border contact. Rounded bends were checked to stay within the gaps between ranks. The `compact` and `routed` outputs preserve the same directed port connections.
 
 Use `--routing compact` for straight edges, or `--routing polyline` to delegate routing to Graphviz at any size. `--timeout SECONDS` sets the positive rendering budget, which defaults to 120 seconds. On timeout, any existing destination SVG stays intact. The CLI returns 2 for invalid arguments and 1 for an execution failure.
 
@@ -145,29 +146,29 @@ An adapter for a format such as ONNX would convert its operations and tensors in
 
 ## Testing
 
-**73 automated tests passed** in the development environment and in a clean checkout. Run them with `dot` on `PATH`.
+**73 automated tests passed** with the tool versions listed below. Run them with `dot` on `PATH`.
 
 ```powershell
 python -m pytest
 ```
 
-Unit tests exercise graph invariants and passes on small in-memory graphs. Integration tests serialize small OpenVINO models and run the Python API and CLI through SVG export. Regressions cover reversed parallel ports, dynamic shapes, missing weights, shared Constant metadata, literal Graphviz escapes, an edge detouring around a node, and preserving an existing output after a timeout. SVG checks inspect structure and coordinates without relying on screenshot matching.
+Unit tests exercise graph invariants and passes on small in-memory graphs. Integration tests serialize small OpenVINO models and run the Python API and CLI through SVG export. Regressions cover reversed parallel ports, dynamic shapes, missing weights, shared Constant metadata, literal Graphviz escapes, rounded node borders, curved detours that preserve port attachments, and preserving an existing output after a timeout. SVG checks inspect structure and coordinates without relying on screenshot matching.
 
 ## Benchmarks
 
-Measured on Windows 11 build 26300, Intel Core Ultra 9 185H (22 logical CPUs), and 31.5 GiB RAM. Each row is one wall-clock run with local inputs using Python 3.12.10, OpenVINO 2026.4.1, the Graphviz Python package 0.21, and native `dot` 16.1.2. Timings exclude downloads and Python startup. Transformed runs hide Constants before highlighting.
+Measured on Windows 11 build 26300, Intel Core Ultra 9 185H (22 logical CPUs), and 31.5 GiB RAM, using Python 3.12.10, OpenVINO 2026.4.1, the Graphviz Python package 0.21, and native `dot` 16.1.2. Each time is the median of three sequential wall-clock runs per configuration with local inputs. Timings exclude downloads and Python startup. Transformed runs hide Constants before highlighting.
 
 | Model and passes | Input nodes / edges | SVG nodes / edges | Load and extract (s) | Passes (s) | Render and export (s) | SVG (MiB) |
 |---|---:|---:|---:|---:|---:|---:|
-| Detector FP16, baseline | 495 / 517 | 495 / 517 | 0.041 | <0.001 | 0.784 | 1.02 |
-| Detector FP16, transformed | 495 / 517 | 337 / 359 | 0.040 | 0.001 | 0.691 | 0.74 |
-| TinyLlama FP16, baseline | 3,216 / 3,789 | 3,216 / 3,789 | 0.234 | <0.001 | 10.653 | 10.00 |
-| TinyLlama FP16, transformed | 3,216 / 3,789 | 1,957 / 2,477 | 0.250 | 0.006 | 7.237 | 7.39 |
-| Synthetic layered graph, routed | 5,000 / 5,704 | 5,000 / 5,704 | 0.013 | <0.001 | 2.116 | 7.82 |
-| Deep residual graph, routed | 900 / 1,348 | 900 / 1,348 | 0.003 | <0.001 | 5.018 | 8.80 |
-| Deep residual graph, compact | 900 / 1,348 | 900 / 1,348 | 0.003 | <0.001 | 4.689 | 1.68 |
+| Detector FP16, baseline | 495 / 517 | 495 / 517 | 0.060 | <0.001 | 0.937 | 0.98 |
+| Detector FP16, transformed | 495 / 517 | 337 / 359 | 0.049 | 0.001 | 0.895 | 0.72 |
+| TinyLlama FP16, baseline | 3,216 / 3,789 | 3,216 / 3,789 | 0.327 | <0.001 | 13.407 | 17.12 |
+| TinyLlama FP16, transformed | 3,216 / 3,789 | 1,957 / 2,477 | 0.288 | 0.008 | 8.418 | 13.39 |
+| Synthetic layered graph, routed | 5,000 / 5,704 | 5,000 / 5,704 | 0.020 | <0.001 | 3.063 | 7.70 |
+| Deep residual graph, routed | 900 / 1,348 | 900 / 1,348 | 0.004 | <0.001 | 8.028 | 22.77 |
+| Deep residual graph, compact | 900 / 1,348 | 900 / 1,348 | 0.004 | <0.001 | 6.091 | 1.58 |
 
-Layout and export dominate the TinyLlama run. The 5,000-node synthetic graph has mostly short edges between adjacent layers. The 900-node residual chain has long skips from its first output, so its smaller graph takes longer to lay out. Its routed SVG is larger because detours add path segments. For synthetic models, the load column measures graph construction.
+Layout and export dominate the TinyLlama run. The 5,000-node synthetic graph has mostly short edges between adjacent layers. The 900-node residual chain has long skips from its first output, so its smaller graph takes longer to lay out. Rounded detours add SVG path commands at each bend. The residual SVG grows from 1.58 MiB in compact mode to 22.77 MiB in routed mode. For synthetic models, the load column measures graph construction.
 
 <details>
 <summary>Reproduce the benchmark environment and runs</summary>
@@ -184,7 +185,7 @@ dot -V
 python -m pip check
 ```
 
-Check that `dot -V` reports `16.1.2 (20261121.0218)`. Use the checksummed IR files from [the model examples](#reproduce-the-model-examples). Elapsed times vary with machine, file cache, and concurrent load.
+Check that `dot -V` reports `16.1.2 (20261121.0218)`. Use the checksummed IR files from [the model examples](#reproduce-the-model-examples). Run each benchmark command three times in sequence to compute the medians. Elapsed times vary with machine, file cache, and concurrent load.
 
 ```powershell
 New-Item -ItemType Directory -Force .cache/benchmarks
@@ -200,6 +201,8 @@ python -m examples.benchmark --synthetic-nodes 5000 --output .cache/benchmarks/s
 python -m examples.benchmark --residual-nodes 900 --routing routed --output .cache/benchmarks/residual-routed.svg
 python -m examples.benchmark --residual-nodes 900 --routing compact --output .cache/benchmarks/residual-compact.svg
 ```
+
+For the straight-edge TinyLlama comparison, repeat both TinyLlama commands with `--routing compact` and separate output paths.
 
 </details>
 
