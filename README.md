@@ -178,6 +178,31 @@ SVG tests verify structure, ports, and styles without pixel snapshots.
 
 ## Benchmarks
 
+### Reference environment
+
+Use the [Windows x64 Python 3.12.10 release](https://www.python.org/downloads/release/python-31210/)
+and [Graphviz 16.1.2](https://gitlab.com/graphviz/graphviz/-/releases/16.1.2).
+The renderer requests Arial, which is available on the reference Windows
+system. Install the pinned Python dependencies in a dedicated environment
+from the repository root.
+
+```powershell
+py -3.12 -m venv .cache/benchmark-env
+.\.cache\benchmark-env\Scripts\Activate.ps1
+python -m pip install pip==26.3
+python -m pip install -c examples/benchmark-constraints.txt -e ".[test]"
+python -V
+dot -V
+python -m pip check
+```
+
+Verify that `python -V` reports `3.12.10` and that `dot -V` reports
+`16.1.2 (20261121.0218)`. Use the checksummed IR files from the examples
+section. The versions and inputs reproduce the benchmark configuration.
+Elapsed times depend on the machine, file cache, and concurrent load.
+
+### Measurements
+
 Measured on Windows 11 (build 26300), Intel Core Ultra 9 185H (22 logical CPUs),
 31.5 GiB RAM, Python 3.12.10, OpenVINO 2026.4.1, Graphviz Python 0.21, and
 Graphviz `dot` 16.1.2. Each row is one wall-clock run with local model files.
