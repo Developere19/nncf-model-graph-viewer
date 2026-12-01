@@ -58,6 +58,20 @@ def test_missing_dot_preserves_existing_svg(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == [output]
 
 
+def test_svg_displays_literal_backslashes_and_multiline_attributes(tmp_path):
+    node = Node(
+        0, r"Custom\N", {r"key\G": r"literal\n & <foo>" + "\nsecond line"},
+        name=r"block\N" + "\\",
+    )
+    result = ET.parse(render_svg(Graph([node], []), tmp_path / "literal.svg"))
+    labels = [element.text for element in result.findall(".//svg:text", SVG)]
+
+    assert r"Custom\N" in labels
+    assert node.name in labels
+    assert r"key\G: literal\n & <foo>" in labels
+    assert "second line" in labels
+
+
 def test_rejects_bad_output_paths(tmp_path):
     graph = Graph([], [])
     with pytest.raises(RenderError, match="Expected an .svg"):

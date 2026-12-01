@@ -120,20 +120,27 @@ def _node_label(
     border = escape(node.visualization.border_color or "#64748B")
     fill = _FILLS.get(node.node_type, "#F5F7FA")
     rows = [_port_row("in", inputs)]
-    header = f"<B>{escape(node.node_type)}</B> · #{node.node_id}"
+    header = f"<B>{_label_text(node.node_type)}</B> · #{node.node_id}"
     if node.name:
-        header += f"<BR/>{escape(node.name)}"
+        header += f"<BR/>{_label_text(node.name)}"
     rows.append(f'<TR><TD BGCOLOR="{fill}">{header}</TD></TR>')
     details = [
         f"{name}: {value}" for name, value in node.attributes.items()
     ] + [_constant_label(constant) for constant in node.visualization.hidden_constants]
     for detail in details:
-        rows.append(f'<TR><TD ALIGN="LEFT">{escape(detail)}</TD></TR>')
+        rows.append(f'<TR><TD ALIGN="LEFT">{_label_text(detail)}</TD></TR>')
     rows.append(_port_row("out", outputs))
     return (
         f'<<TABLE BORDER="2" COLOR="{border}" CELLBORDER="0" CELLSPACING="0" '
         f'CELLPADDING="4" BGCOLOR="#FFFFFF">{"".join(rows)}</TABLE>>'
     )
+
+
+def _label_text(value: str) -> str:
+    # Graphviz expands backslash sequences even in HTML-like label text.
+    literal = value.replace("\\", "\\\\").expandtabs(4)
+    lines = literal.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "<BR/>".join(escape(line) for line in lines)
 
 
 def _port_row(direction: str, ports: range | list[int]) -> str:
