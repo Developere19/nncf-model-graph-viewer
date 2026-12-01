@@ -2,6 +2,7 @@
 
 from collections import defaultdict, deque
 from collections.abc import Iterable
+from numbers import Integral
 from typing import Protocol
 
 from .graph import Edge, Graph, HiddenConstant, TensorShape
@@ -118,9 +119,9 @@ class FocusNodes:
         self.names = frozenset((names,) if isinstance(names, str) else names)
         if not self.names:
             raise ValueError("Provide at least one node name to focus on.")
-        if hops < 0:
-            raise ValueError("Focus hops must be nonnegative.")
-        self.hops = hops
+        if isinstance(hops, bool) or not isinstance(hops, Integral) or hops < 0:
+            raise ValueError("Focus hops must be a nonnegative integer.")
+        self.hops = int(hops)
 
     def apply(self, graph: Graph) -> None:
         """Find neighbors in both directions and retain their original edges."""

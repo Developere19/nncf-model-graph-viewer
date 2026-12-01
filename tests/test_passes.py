@@ -193,3 +193,9 @@ def test_focus_rejects_bad_options_and_missing_seeds():
     with pytest.raises(ValueError, match="No nodes match focus names: seed"):
         apply_passes(graph, [FocusNodes(["seed"])])
     assert list(graph.nodes) == [0]
+
+
+@pytest.mark.parametrize("hops", [1.5, 2.0, float("inf"), float("nan"), "2", True, None])
+def test_focus_rejects_non_integer_radius_before_traversal(hops):
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        FocusNodes(["seed"], hops=hops)
