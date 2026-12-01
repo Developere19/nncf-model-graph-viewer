@@ -44,6 +44,8 @@ installation also provides the `model-graph-viewer` command.
 | `--model` | Path to an OpenVINO IR XML file. The loader looks for a BIN with the same base name. |
 | `--weights` | Optional path to a differently named or located BIN file. |
 | `--output` | Destination SVG path. Its parent directory must exist. |
+| `--routing` | `routed` (default) avoids unrelated node boxes in large layered graphs. `compact` draws straight edges. `polyline` always uses Graphviz's native routing. |
+| `--timeout SECONDS` | Positive time budget for layout, routing, and SVG export (default 120 seconds). |
 | `--pass highlight` | Red border on all exact matches. Supply one or more `--highlight-name` values. |
 | `--pass hide-constants` | Display Constant dtype and shape at the original consumer input. Add the Constant ID if distinct operations share it. |
 | `--pass focus` | Keep nearby operations around one or more exact `--focus-node` values. Set `--focus-hops` to change the default of 2. |
@@ -52,6 +54,7 @@ Omit `--pass` for the full graph. Repeat `--pass` to specify the order. Repeated
 uses of the same pass on the CLI share that pass's options. The Python API
 accepts independently configured pass instances. Argument errors return exit
 code 2. Loading, transformation, and rendering errors return exit code 1.
+An expired rendering budget leaves any existing destination SVG intact.
 
 ## Python API
 
@@ -65,9 +68,10 @@ apply_passes(graph, [HideConstants(), HighlightNodes(["combine_branches"])])
 render_svg(graph, ".cache/svg/api-after.svg")
 ```
 
-`visualize(model, output, weights=..., passes=...)` runs all three stages and
-returns the output path. The pass pipeline edits the loaded visualization
-graph in place. To retain a baseline, render it first or load another graph.
+`visualize(model, output, weights=..., passes=..., routing="routed", timeout=120)`
+runs all three stages and returns the output path. The pass pipeline edits
+the loaded visualization graph in place. To retain a baseline, render it
+first or load another graph.
 The source IR and the OpenVINO model remain unchanged.
 
 ## Examples
@@ -119,7 +123,7 @@ Compare these SHA-256 values with `Get-FileHash -Algorithm SHA256 <path>`.
 You can also export the original model with
 `optimum-cli export openvino --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --weight-format fp16 OUTPUT_DIR`.
 Exporter versions can change topology and operation names. The checked-in
-SVGs and benchmark counts use the pinned publish of the IR above.
+SVGs and benchmark counts use the published IR revision above.
 [Optimum Intel export documentation](https://huggingface.co/docs/optimum-intel/openvino/export)
 
 ### TinyLlama in Netron
@@ -144,6 +148,7 @@ while retaining the original port numbers.
 | `model_graph_viewer/openvino_loader.py` | Read IR and translate OpenVINO operations and output tensors into the graph. |
 | `model_graph_viewer/passes.py` | Run graph transformations in user-specified order and validate the graph after each one. |
 | `model_graph_viewer/renderer.py` | Map graph data and display metadata to Graphviz and write an SVG. |
+| `model_graph_viewer/svg_routing.py` | Detour obstructed forward edges through the gutters between node ranks. |
 | `model_graph_viewer/api.py` and `cli.py` | Compose the library stages and turn command-line arguments into pass instances. |
 | `tests/` and `examples/` | Offline tests, model generation, benchmark runner, and submission SVGs. |
 
@@ -152,6 +157,9 @@ operations with duplicate names remain distinct. The loader follows each
 operation's input to its producer and records both port indices. Two
 connections between the same operations can therefore reach different
 inputs and remain separate in the SVG.
+Each input can contain one value, represented by either a visible edge
+or an inline Constant annotation. Unknown rank (`[...]`), unknown
+dimensions (`?`), bounded dimensions, and scalars (`[]`) are distinct.
 
 Constant hiding counts distinct consumers in one edge scan, then filters
 edges and adds port-specific annotations in a second scan. It runs in
@@ -175,6 +183,9 @@ models locally and require `dot` on `PATH`. Coverage includes malformed IR,
 dynamic shape metadata, parallel connections, pass ordering, shared
 Constants, output errors, and end-to-end SVG from the Python API and CLI.
 SVG tests verify structure, ports, and styles without pixel snapshots.
+Regression tests cover an intervening node on a skip connection, literal
+Graphviz escape sequences, invalid input assignments, and preservation of an
+existing destination after a timeout.
 
 ## Benchmarks
 
@@ -211,17 +222,37 @@ applied Constant hiding followed by name highlighting.
 
 | Model and passes | Input nodes / edges | SVG nodes / edges | Load and extract (s) | Passes (s) | Render and export (s) | SVG (MiB) |
 |---|---:|---:|---:|---:|---:|---:|
-| Detector FP16, baseline | 495 / 517 | 495 / 517 | 0.066 | <0.001 | 1.471 | 1.02 |
-| Detector FP16, transformed | 495 / 517 | 337 / 359 | 0.061 | 0.001 | 1.178 | 0.74 |
-| TinyLlama FP16, baseline | 3,216 / 3,789 | 3,216 / 3,789 | 0.255 | <0.001 | 15.276 | 6.50 |
-| TinyLlama FP16, transformed | 3,216 / 3,789 | 1,957 / 2,477 | 0.265 | 0.006 | 9.749 | 4.41 |
-| Synthetic layered graph, baseline | 5,000 / 5,704 | 5,000 / 5,704 | 0.011 | <0.001 | 1.575 | 8.08 |
+| Detector FP16, baseline | 495 / 517 | 495 / 517 | 0.041 | <0.001 | 0.784 | 1.02 |
+| Detector FP16, transformed | 495 / 517 | 337 / 359 | 0.040 | 0.001 | 0.691 | 0.74 |
+| TinyLlama FP16, baseline | 3,216 / 3,789 | 3,216 / 3,789 | 0.234 | <0.001 | 10.653 | 10.00 |
+| TinyLlama FP16, transformed | 3,216 / 3,789 | 1,957 / 2,477 | 0.250 | 0.006 | 7.237 | 7.39 |
+| Synthetic layered graph, routed | 5,000 / 5,704 | 5,000 / 5,704 | 0.013 | <0.001 | 2.116 | 7.82 |
+| Deep residual graph, routed | 900 / 1,348 | 900 / 1,348 | 0.003 | <0.001 | 5.018 | 8.80 |
+| Deep residual graph, compact | 900 / 1,348 | 900 / 1,348 | 0.003 | <0.001 | 4.689 | 1.68 |
 
 Graphviz dominated the TinyLlama runtime. Its long skip connections span many
 ranks, while the larger synthetic graph has mostly short connections between
 adjacent layers. That difference explains why node count alone is a poor
 predictor of layout time. The synthetic timing in the first stage measures
-graph construction from scratch.
+graph construction from scratch. The deep residual graph has a chain of
+900 operations with long skip connections from the first output. Its routed
+SVG is larger because detours add path segments.
+
+### Routing verification
+
+| SVG | Edges | Edges passing behind an unrelated node before the fix | After the fix |
+|---|---:|---:|---:|
+| TinyLlama baseline | 3,789 | 1,553 | 0 |
+| TinyLlama transformed | 2,477 | 884 | 0 |
+| Deep residual benchmark | 1,348 | 449 (compact mode) | 0 (routed mode) |
+
+These counts use SVG path segments and node rectangles, excluding the source
+and destination of each connection. A path counts once if it intersects at
+least one unrelated rectangle inset by 2 points, which excludes touches at
+the border. The TinyLlama comparison uses the previous straight-line SVGs from
+commit `92a0fb9`. The updated SVGs preserve every directed port connection.
+
+### Benchmark commands
 
 ```powershell
 New-Item -ItemType Directory -Force .cache/benchmarks
@@ -234,6 +265,8 @@ python -m examples.benchmark --model $llama --output .cache/benchmarks/tinyllama
 python -m examples.benchmark --model $detector --output .cache/benchmarks/detector-before.svg
 python -m examples.benchmark --model $detector --output .cache/benchmarks/detector-after.svg --hide-constants --highlight-name Multiply_8742
 python -m examples.benchmark --synthetic-nodes 5000 --output .cache/benchmarks/synthetic.svg
+python -m examples.benchmark --residual-nodes 900 --routing routed --output .cache/benchmarks/residual-routed.svg
+python -m examples.benchmark --residual-nodes 900 --routing compact --output .cache/benchmarks/residual-compact.svg
 ```
 
 ## Known limitations
@@ -241,9 +274,13 @@ python -m examples.benchmark --synthetic-nodes 5000 --output .cache/benchmarks/s
 - The loader visualizes top-level OpenVINO IR operations. A control-flow
   operation appears as one node with its exposed ports. Nested bodies are
   outside the current view.
-- At 1,500 visible edges or more, the renderer uses straight edge routing
-  and puts tensor metadata in hover tooltips. This keeps the full TinyLlama
-  graph practical to generate. Dense regions can still contain overlapping
-  connections and require zooming. Use the focus pass for local inspection.
+- For graphs with at least 512 nodes or 1,500 visible edges, the default
+  renderer uses bounded Graphviz layout and detours obstructed forward
+  edges. Tensor metadata appears in hover tooltips. Dense graphs can still
+  contain edge-to-edge overlap, and routed SVGs are larger than compact
+  ones. Use the focus pass for local inspection.
+- The gutter router is designed for forward edges in layered layouts.
+  Graphs with feedback edges or overlapping ranks can use `--routing polyline`
+  to request complete native Graphviz routing within the configured timeout.
 - Graphviz versions and fonts can change node placement. Check graph counts,
   edges, and attributes when reproducing SVGs on another machine.

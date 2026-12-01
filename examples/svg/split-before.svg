@@ -87,7 +87,7 @@
 <text xml:space="preserve" text-anchor="start" x="11.62" y="-611.5" font-family="Arial" font-weight="bold" font-size="10.00">Parameter</text>
 <text xml:space="preserve" text-anchor="start" x="58.88" y="-611.5" font-family="Arial" font-size="10.00"> · #0</text>
 <text xml:space="preserve" text-anchor="start" x="27.38" y="-601.5" font-family="Arial" font-size="10.00">features</text>
-<text xml:space="preserve" text-anchor="start" x="6" y="-582.25" font-family="Arial" font-size="10.00">shape: [&#45;1, 4]</text>
+<text xml:space="preserve" text-anchor="start" x="6" y="-582.25" font-family="Arial" font-size="10.00">shape: [1..8, 4]</text>
 <text xml:space="preserve" text-anchor="start" x="6" y="-562.25" font-family="Arial" font-size="10.00">element_type: f32</text>
 <polygon fill="none" stroke="#cbd5e1" points="2,-536 2,-556 88,-556 88,-536 2,-536"/>
 <text xml:space="preserve" text-anchor="start" x="34.12" y="-542.25" font-family="Arial" font-size="10.00">out 0</text>

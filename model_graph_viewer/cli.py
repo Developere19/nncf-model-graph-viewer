@@ -19,7 +19,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True, help="Destination SVG file")
     parser.add_argument(
         "--routing", choices=ROUTING_MODES, default="routed",
-        help="Edge routing mode. Compact uses straight lines; polyline uses native dot.",
+        help="Edge routing mode. Compact uses straight lines. Polyline uses native dot.",
     )
     parser.add_argument(
         "--timeout", type=float, default=DEFAULT_TIMEOUT, metavar="SECONDS",
