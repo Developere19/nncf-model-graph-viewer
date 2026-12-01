@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from collections.abc import Iterable
 from typing import Protocol
 
-from .graph import Edge, Graph, HiddenConstant
+from .graph import Edge, Graph, HiddenConstant, TensorShape
 
 
 class GraphPass(Protocol):
@@ -48,9 +48,16 @@ class HideConstants:
             return
 
         consumers: dict[int, set[int]] = defaultdict(set)
+        metadata: dict[tuple[int, int], tuple[TensorShape, str | None]] = {}
         for edge in graph.edges:
             if edge.from_node in constants:
                 consumers[edge.from_node].add(edge.to_node)
+                key = (edge.from_node, edge.from_port)
+                shape, dtype = metadata.get(key, (None, None))
+                metadata[key] = (
+                    shape if shape is not None else edge.shape,
+                    dtype or edge.dtype,
+                )
 
         remaining_edges: list[Edge] = []
         connected_constants: set[int] = set()
@@ -65,13 +72,43 @@ class HideConstants:
                 edge.from_node if len(consumers[edge.from_node]) > 1 else None
             )
             target = graph.nodes[edge.to_node]
+            source = graph.nodes[edge.from_node]
+            shape, dtype = metadata[edge.from_node, edge.from_port]
+            if edge.shape is not None:
+                shape = edge.shape
+            if shape is None:
+                shape = _constant_shape_attribute(source.attributes.get("shape", ""))
+            dtype = edge.dtype or dtype or source.attributes.get("dtype")
+            dtype = dtype or source.attributes.get("element_type")
             target.visualization.hidden_constants.append(
-                HiddenConstant(edge.to_port, edge.shape, edge.dtype, shared_id)
+                HiddenConstant(edge.to_port, shape, dtype, shared_id)
             )
 
         graph.edges = remaining_edges
         for node_id in constants - connected_constants:
             del graph.nodes[node_id]
+
+
+def _constant_shape_attribute(value: str) -> TensorShape:
+    """Read the display shape on a Constant built without edge metadata."""
+    shape = value.strip()
+    if not shape.startswith("[") or not shape.endswith("]"):
+        return None
+    content = shape[1:-1].strip()
+    if not content:
+        return ()
+    if content == "...":
+        return "dynamic"
+    dimensions: list[int | str | None] = []
+    for token in content.split(","):
+        dim = token.strip()
+        if not dim:
+            return None
+        if dim in ("?", "-1"):
+            dimensions.append(None)
+        else:
+            dimensions.append(int(dim) if dim.isdecimal() else dim)
+    return tuple(dimensions)
 
 
 class FocusNodes:

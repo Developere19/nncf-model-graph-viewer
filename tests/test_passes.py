@@ -104,6 +104,31 @@ def test_multiple_ports_on_one_consumer_are_not_shared():
     ]
 
 
+@pytest.mark.parametrize(
+    ("attribute", "shape"),
+    [("[2, ?, 1..8]", (2, None, "1..8")), ("[]", ()), ("[...]", "dynamic")],
+)
+def test_hidden_constants_use_available_node_attributes(attribute, shape):
+    graph = Graph(
+        [Node(0, "Constant", {"dtype": "fp32", "shape": attribute}), Node(1, "Add")],
+        [Edge(0, 0, 1, 0)],
+    )
+    apply_passes(graph, [HideConstants()])
+    assert graph.nodes[1].visualization.hidden_constants == [
+        HiddenConstant(0, shape, "fp32"),
+    ]
+
+
+def test_hidden_constants_share_output_metadata_with_edges_that_lack_it():
+    graph = Graph(
+        [Node(0, "Constant", {"dtype": "i64"}), Node(1, "Add"), Node(2, "Add")],
+        [Edge(0, 0, 1, 0, (2,), dtype="f32"), Edge(0, 0, 2, 0)],
+    )
+    apply_passes(graph, [HideConstants()])
+    for node in graph.nodes.values():
+        assert node.visualization.hidden_constants == [HiddenConstant(0, (2,), "f32", 0)]
+
+
 def test_constant_with_a_remaining_connection_stays_visible():
     graph = Graph(
         [Node(0, "Parameter"), Node(1, "Constant"), Node(2, "Add")],
