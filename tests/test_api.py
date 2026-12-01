@@ -26,7 +26,7 @@ def test_visualize_loads_ir_and_runs_required_passes(split_ir, tmp_path):
     assert len(original.findall(".//svg:g[@class='node']", ns)) == 6
     assert len(simplified.findall(".//svg:g[@class='node']", ns)) == 5
     assert "[1]: i64[]" in [item.text for item in simplified.findall(".//svg:text", ns)]
-    assert simplified.find(".//svg:polygon[@stroke='red']", ns) is not None
+    assert simplified.find(".//svg:rect[@stroke='red']", ns) is not None
 
 
 def test_api_can_run_stages_separately(split_ir, tmp_path):

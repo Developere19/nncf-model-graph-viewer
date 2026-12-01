@@ -94,6 +94,7 @@ def route_layered_svg(path: Path, *, deadline: float) -> None:
         )
         lanes.append(tip[_X])
         route = [start]
+        bend_limits = []
         for i, (left, right) in enumerate(zip(lanes, lanes[1:])):
             if left == right:
                 continue
@@ -101,8 +102,9 @@ def route_layered_svg(path: Path, *, deadline: float) -> None:
             gap_fraction = 0.30 + 0.05 * (edge_index % 9)
             y = lower + (upper - lower) * gap_fraction
             route.extend(((left, y), (right, y)))
+            bend_limits.extend([min(y - lower, upper - y) / 2] * 2)
         route.append(shaft_end)
-        curve.set("d", "M" + " L".join(_point_text(point) for point in route))
+        curve.set("d", _rounded_path(route, bend_limits))
         left = (tip[_X] - half_width, shaft_end[_Y])
         right = (tip[_X] + half_width, shaft_end[_Y])
         arrow.set("points", " ".join(map(_point_text, (left, tip, right, left))))
@@ -147,3 +149,21 @@ def _x_at(start: Point, end: Point, y: float) -> float:
 
 def _point_text(point: Point) -> str:
     return f"{point[_X]:.2f},{point[_Y]:.2f}"
+
+
+def _rounded_path(route: list[Point], bend_limits: list[float]) -> str:
+    commands = [f"M{_point_text(route[0])}"]
+    for before, corner, after, limit in zip(route, route[1:], route[2:], bend_limits):
+        incoming = hypot(before[_X] - corner[_X], before[_Y] - corner[_Y])
+        outgoing = hypot(after[_X] - corner[_X], after[_Y] - corner[_Y])
+        distance = min(4.0, limit, incoming / 2, outgoing / 2)
+        if distance <= 0:
+            commands.append(f"L{_point_text(corner)}")
+            continue
+
+        # All three quadratic points stay inside the empty gap between ranks.
+        entry = tuple(c + (p - c) * distance / incoming for c, p in zip(corner, before))
+        exit = tuple(c + (n - c) * distance / outgoing for c, n in zip(corner, after))
+        commands.extend((f"L{_point_text(entry)}", f"Q{_point_text(corner)} {_point_text(exit)}"))
+    commands.append(f"L{_point_text(route[-1])}")
+    return " ".join(commands)

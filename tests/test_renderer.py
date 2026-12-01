@@ -44,7 +44,9 @@ def test_svg_preserves_ports_metadata_and_highlighting(tmp_path):
     }
     assert all(edge.find("svg:polygon", SVG) is not None for edge in edges)
     highlighted = result.find(".//svg:g[@id='node-1']", SVG)
-    assert highlighted.find("svg:polygon[@stroke='red']", SVG) is not None
+    assert highlighted.find("svg:rect[@stroke='red'][@rx='4']", SVG) is not None
+    ordinary = result.find(".//svg:g[@id='node-0']", SVG)
+    assert ordinary.find("svg:rect[@stroke='#64748b'][@rx='4']", SVG) is not None
 
 
 def test_missing_dot_preserves_existing_svg(tmp_path, monkeypatch):
@@ -109,6 +111,7 @@ def test_large_routing_detours_skip_edge_around_unrelated_node(tmp_path, monkeyp
     )
     compact = ET.parse(render_svg(graph, tmp_path / "compact.svg", routing="compact"))
     routed = ET.parse(render_svg(graph, tmp_path / "routed.svg"))
+    path_query = ".//svg:g[@id='edge-2']/svg:path"
 
     def points(value):
         return [
@@ -117,9 +120,12 @@ def test_large_routing_detours_skip_edge_around_unrelated_node(tmp_path, monkeyp
         ]
 
     def intersects_box(tree):
-        obstacle = tree.find(".//svg:g[@id='node-1']/svg:polygon", SVG)
-        xs, ys = zip(*points(obstacle.attrib["points"]))
-        edge = tree.find(".//svg:g[@id='edge-2']/svg:path", SVG)
+        obstacle = tree.find(".//svg:g[@id='node-1']/svg:rect", SVG)
+        left, top, width, height = (
+            float(obstacle.attrib[key]) for key in ("x", "y", "width", "height")
+        )
+        edge = tree.find(path_query, SVG)
+        # A rounded bend is contained by its control triangle in a rank gap.
         path = points(edge.attrib["d"])
         if "C" in edge.attrib["d"]:
             path = [path[0], path[-1]]
@@ -127,10 +133,14 @@ def test_large_routing_detours_skip_edge_around_unrelated_node(tmp_path, monkeyp
             for step in range(101):
                 x = x1 + (x2 - x1) * step / 100
                 y = y1 + (y2 - y1) * step / 100
-                if min(xs) < x < max(xs) and min(ys) < y < max(ys):
+                if left < x < left + width and top < y < top + height:
                     return True
         return False
 
+    compact_path = compact.find(path_query, SVG).attrib["d"]
+    routed_path = routed.find(path_query, SVG).attrib["d"]
+    assert " Q" in routed_path
+    assert points(compact_path)[0] == points(routed_path)[0]
     assert intersects_box(compact)
     assert not intersects_box(routed)
     assert routed.findtext(".//svg:g[@id='edge-2']/svg:title", namespaces=SVG) == (

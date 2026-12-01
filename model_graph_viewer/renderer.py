@@ -32,6 +32,7 @@ _FILLS = {
 }
 _LAYERED_EDGE_THRESHOLD = 1500
 _LAYERED_NODE_THRESHOLD = 512
+_SVG = "{http://www.w3.org/2000/svg}"
 
 
 class RenderError(ValueError):
@@ -63,7 +64,9 @@ def render_svg(
         len(graph.edges) >= _LAYERED_EDGE_THRESHOLD
         or len(graph.nodes) >= _LAYERED_NODE_THRESHOLD
     )
-    dot = _build_dot(graph, straight=layered or routing == "compact")
+    dot = _build_dot(
+        graph, straight=layered or routing == "compact", curved=routing == "routed",
+    )
     try:
         with TemporaryDirectory(prefix=".graph-", dir=destination.parent) as temp:
             svg = Path(temp) / "graph.svg"
@@ -75,6 +78,7 @@ def render_svg(
                 _run_dot(source, stream, remaining)
             if layered:
                 route_layered_svg(svg, deadline=deadline)
+            _round_node_boxes(svg)
             if monotonic() >= deadline:
                 raise TimeoutError
             svg.replace(destination)
@@ -103,7 +107,27 @@ def _run_dot(source: bytes, stream: BinaryIO, timeout: float) -> None:
         raise RenderError("Graphviz 'dot' was not found on PATH.") from error
 
 
-def _build_dot(graph: Graph, *, straight: bool = False) -> graphviz.Digraph:
+def _round_node_boxes(svg: Path) -> None:
+    document = ET.parse(svg)
+    for node in document.findall(f".//{_SVG}g[@class='node']"):
+        # The outer table draws a background and a border before its cells.
+        for box in node.findall(f"{_SVG}polygon")[:2]:
+            points = box.attrib.pop("points").split()
+            x, y = zip(*(map(float, point.split(",")) for point in points))
+            left, top = min(x), min(y)
+            box.tag = f"{_SVG}rect"
+            box.attrib.update(
+                x=f"{left:.2f}", y=f"{top:.2f}", width=f"{max(x) - left:.2f}",
+                height=f"{max(y) - top:.2f}", rx="4",
+            )
+    ET.register_namespace("", _SVG[1:-1])
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    document.write(svg, encoding="utf-8", xml_declaration=True)
+
+
+def _build_dot(
+    graph: Graph, *, straight: bool = False, curved: bool = False,
+) -> graphviz.Digraph:
     dot = graphviz.Digraph(engine="dot", format="svg", strict=False)
     dot.attr(rankdir="TB", outputorder="edgesfirst")
     if straight:
@@ -112,7 +136,7 @@ def _build_dot(graph: Graph, *, straight: bool = False) -> graphviz.Digraph:
         dot.attr(splines="line", nslimit="0.01", nslimit1="1", mclimit="0.2")
         dot.attr(remincross="false")
     else:
-        dot.attr(splines="polyline")
+        dot.attr(splines="spline" if curved else "polyline")
     dot.node_attr.update(shape="plain", fontsize="10", fontname="Arial")
     dot.edge_attr.update(arrowsize="0.55", fontsize="9", fontname="Arial", color="#64748B")
 

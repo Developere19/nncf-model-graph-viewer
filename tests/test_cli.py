@@ -21,7 +21,7 @@ def test_module_cli_generates_a_transformed_svg(split_ir, tmp_path):
 
     assert result.returncode == 0, result.stderr
     ns = {"svg": "http://www.w3.org/2000/svg"}
-    assert len(ET.parse(svg).findall(".//svg:polygon[@stroke='red']", ns)) == 2
+    assert len(ET.parse(svg).findall(".//svg:rect[@stroke='red']", ns)) == 2
 
 
 def test_cli_preserves_order_when_calling_api(monkeypatch):
