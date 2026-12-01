@@ -16,6 +16,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--weights", type=Path, help="Override the model's sibling BIN")
     parser.add_argument("--output", type=Path, required=True, help="Destination SVG file")
     parser.add_argument(
+        "--routing", choices=("routed", "compact"), default="routed",
+        help="Edge routing mode. Compact uses straight lines.",
+    )
+    parser.add_argument(
         "--pass",
         dest="passes",
         action="append",
@@ -57,7 +61,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     passes = [configured[name] for name in options.passes]
     try:
-        visualize(options.model, options.output, weights=options.weights, passes=passes)
+        visualize(
+            options.model, options.output, weights=options.weights,
+            passes=passes, routing=options.routing,
+        )
     except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

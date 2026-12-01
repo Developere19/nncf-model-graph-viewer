@@ -27,7 +27,8 @@ def test_module_cli_generates_a_transformed_svg(split_ir, tmp_path):
 def test_cli_preserves_order_when_calling_api(monkeypatch):
     seen = []
 
-    def fake_visualize(model, output, *, weights, passes):
+    def fake_visualize(model, output, *, weights, passes, routing):
+        assert routing == "routed"
         seen.extend(passes)
 
     monkeypatch.setattr(cli, "visualize", fake_visualize)

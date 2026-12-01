@@ -4,11 +4,16 @@ from collections import defaultdict
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 import graphviz
 from graphviz.backend import CalledProcessError, ExecutableNotFound
 
 from .graph import Graph, HiddenConstant, Node, TensorShape
+from .svg_routing import route_layered_svg
+
+
+type Routing = Literal["routed", "compact"]
 
 
 _FILLS = {
@@ -27,22 +32,29 @@ class RenderError(ValueError):
     """A graph could not be exported to its SVG destination."""
 
 
-def render_svg(graph: Graph, output: str | Path) -> Path:
+def render_svg(
+    graph: Graph, output: str | Path, *, routing: Routing = "routed"
+) -> Path:
     """Render a directed graph and atomically replace the destination SVG."""
     destination = Path(output)
     if destination.suffix.lower() != ".svg":
         raise RenderError(f"Expected an .svg output path, got '{destination}'.")
     if not destination.parent.is_dir():
         raise RenderError(f"Output directory does not exist: '{destination.parent}'.")
+    if routing not in ("routed", "compact"):
+        raise RenderError(f"Unknown routing mode: '{routing}'.")
 
     graph.validate()
-    dot = _build_dot(graph)
+    large = len(graph.edges) >= _COMPACT_EDGE_THRESHOLD
+    dot = _build_dot(graph, straight=large or routing == "compact")
     try:
         with TemporaryDirectory(prefix=".graph-", dir=destination.parent) as temp:
             svg = Path(temp).resolve() / "graph.svg"
             dot.render(
                 filename="graph.gv", directory=svg.parent, outfile=svg, cleanup=True
             )
+            if large and routing == "routed":
+                route_layered_svg(svg)
             svg.replace(destination)
     except ExecutableNotFound as error:
         raise RenderError("Graphviz 'dot' was not found on PATH.") from error
@@ -54,11 +66,10 @@ def render_svg(graph: Graph, output: str | Path) -> Path:
     return destination
 
 
-def _build_dot(graph: Graph) -> graphviz.Digraph:
+def _build_dot(graph: Graph, *, straight: bool = False) -> graphviz.Digraph:
     dot = graphviz.Digraph(engine="dot", format="svg", strict=False)
-    compact = len(graph.edges) >= _COMPACT_EDGE_THRESHOLD
     dot.attr(rankdir="TB", outputorder="edgesfirst")
-    if compact:
+    if straight:
         # Long skip connections across hundreds of ranks make detailed
         # routing expensive. Tooltips also avoid extra ranks for edge labels.
         dot.attr(splines="line", nslimit="0.01", nslimit1="1", mclimit="0.2")
@@ -94,7 +105,7 @@ def _build_dot(graph: Graph) -> graphviz.Digraph:
         attributes = {"id": f"edge-{index}"}
         if edge.shape is not None or edge.dtype is not None:
             label = graphviz.escape(_tensor_label(edge.dtype, edge.shape))
-            attributes["tooltip" if compact else "label"] = label
+            attributes["tooltip" if straight else "label"] = label
         dot.edge(
             f"n{edge.from_node}:out_{edge.from_port}",
             f"n{edge.to_node}:in_{edge.to_port}",

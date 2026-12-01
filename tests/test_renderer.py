@@ -1,4 +1,5 @@
 from xml.etree import ElementTree as ET
+import re
 
 import pytest
 
@@ -72,7 +73,7 @@ def test_compact_layout_preserves_directions_ports_and_metadata(tmp_path, monkey
         [Edge(0, 0, 1, 1, (4,), dtype="f32"), Edge(0, 1, 1, 0)],
     )
 
-    svg = ET.parse(render_svg(graph, tmp_path / "compact.svg"))
+    svg = ET.parse(render_svg(graph, tmp_path / "compact.svg", routing="compact"))
     edges = svg.findall(".//svg:g[@class='edge']", SVG)
 
     assert {edge.findtext("svg:title", namespaces=SVG) for edge in edges} == {
@@ -83,4 +84,45 @@ def test_compact_layout_preserves_directions_ports_and_metadata(tmp_path, monkey
     assert any(
         tag.get("{http://www.w3.org/1999/xlink}title") == "f32[4]"
         for tag in edges[0].iter()
+    )
+
+
+def test_large_routing_detours_skip_edge_around_unrelated_node(tmp_path, monkeypatch):
+    monkeypatch.setattr(renderer, "_COMPACT_EDGE_THRESHOLD", 1)
+    graph = Graph(
+        [Node(i, "Add", name=f"operation/{i}") for i in range(3)],
+        [Edge(0, 0, 1, 0), Edge(1, 0, 2, 0), Edge(0, 0, 2, 1)],
+    )
+    compact = ET.parse(render_svg(graph, tmp_path / "compact.svg", routing="compact"))
+    routed = ET.parse(render_svg(graph, tmp_path / "routed.svg"))
+
+    def points(value):
+        return [
+            tuple(map(float, coordinate.split(",")))
+            for coordinate in re.findall(r"-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?", value)
+        ]
+
+    def intersects_box(tree):
+        obstacle = tree.find(".//svg:g[@id='node-1']/svg:polygon", SVG)
+        xs, ys = zip(*points(obstacle.attrib["points"]))
+        edge = tree.find(".//svg:g[@id='edge-2']/svg:path", SVG)
+        path = points(edge.attrib["d"])
+        if "C" in edge.attrib["d"]:
+            path = [path[0], path[-1]]
+        for (x1, y1), (x2, y2) in zip(path, path[1:]):
+            for step in range(101):
+                x = x1 + (x2 - x1) * step / 100
+                y = y1 + (y2 - y1) * step / 100
+                if min(xs) < x < max(xs) and min(ys) < y < max(ys):
+                    return True
+        return False
+
+    assert intersects_box(compact)
+    assert not intersects_box(routed)
+    assert routed.findtext(".//svg:g[@id='edge-2']/svg:title", namespaces=SVG) == (
+        "n0:out_0->n2:in_1"
+    )
+    arrow_query = ".//svg:g[@id='edge-2']/svg:polygon"
+    assert points(routed.find(arrow_query, SVG).attrib["points"])[1] == (
+        points(compact.find(arrow_query, SVG).attrib["points"])[1]
     )
