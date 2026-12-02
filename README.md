@@ -27,14 +27,51 @@ The installed `model-graph-viewer` command exposes the same interface as `python
 
 ### CLI and Split example
 
-Generate a Split/Add model and render it before and after applying two passes.
+Generate a small Split/Add OpenVINO model and render it before and after applying the two required transformation passes.
+
+#### Step 1: Create the directories
 
 ```powershell
-New-Item -ItemType Directory -Force .cache/svg
+New-Item -ItemType Directory -Force .cache/svg, .cache/models/split
+```
+
+#### Step 2: Define the model path
+
+```powershell
 $split = '.cache/models/split/split.xml'
+```
+
+#### Step 3: Generate the Split/Add model
+
+Generate the OpenVINO XML and BIN files using the included model generation script.
+
+```powershell
 python -m examples.generate_split_model --output $split
+```
+
+#### Step 4: Render the original graph
+
+Generate an SVG without applying any transformation passes.
+
+```powershell
 python -m model_graph_viewer --model $split --output .cache/svg/split-before.svg
+```
+
+#### Step 5: Render the transformed graph
+
+Apply Constant hiding followed by node highlighting.
+
+```powershell
 python -m model_graph_viewer --model $split --output .cache/svg/split-after.svg --pass hide-constants --pass highlight --highlight-name combine_branches
+```
+
+#### Step 6: View the generated visualizations
+
+Open both SVG files in your default browser to compare the results.
+
+```powershell
+Start-Process .cache/svg/split-before.svg
+Start-Process .cache/svg/split-after.svg
 ```
 
 <table>
