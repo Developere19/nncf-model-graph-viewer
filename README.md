@@ -1,18 +1,34 @@
 # OpenVINO Model Graph Viewer
 
-Inspect the data flow in an OpenVINO IR model before and after a visual transformation. The viewer reads the model's XML and weights, builds a graph of operations and tensor connections, and exports an SVG through a command-line tool or Python API. Edges retain their exact producer and consumer ports, so two operations can share several distinct connections.
+Inspect an OpenVINO IR model as an SVG from the command line or Python. Each connection retains its producer and consumer ports. You can highlight operations, show Constant metadata at the inputs that use it, or focus on a local neighbourhood. These passes edit the display graph and leave the source model intact.
 
-Highlight an operation, fold Constant metadata into its consumers, or narrow a large model to the neighbourhood you want to inspect. The transforms act on the graph used for display and leave the source model intact.
+## Getting Started
 
-## Contents
+Install Python 3.12 or newer and put the native [Graphviz](https://graphviz.org/download/) executable `dot` on `PATH`. From the repository root in PowerShell, create a virtual environment and install the project with its test dependencies.
 
-[Before and after](#before-and-after) · [Quick start](#quick-start) · [Transformation passes](#transformation-passes) · [TinyLlama focus](#tinyllama-focus) · [Architecture](#architecture) · [Edge routing](#edge-routing)
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[test]"
+dot -V
+python -m model_graph_viewer --help
+```
 
-[Extend the viewer](#extend-the-viewer) · [Testing](#testing) · [Benchmarks](#benchmarks) · [Reproduce the model examples](#reproduce-the-model-examples) · [Limitations](#limitations)
+The installed `model-graph-viewer` command exposes the same interface as `python -m model_graph_viewer`.
 
-## Before and after
+## Usage Examples
 
-A small Split/Add model shows what changes when Constant hiding runs before highlighting.
+### CLI and Split example
+
+Generate a Split/Add model and render it before and after applying two passes.
+
+```powershell
+New-Item -ItemType Directory -Force .cache/svg
+$split = '.cache/models/split/split.xml'
+python -m examples.generate_split_model --output $split
+python -m model_graph_viewer --model $split --output .cache/svg/split-before.svg
+python -m model_graph_viewer --model $split --output .cache/svg/split-after.svg --pass hide-constants --pass highlight --highlight-name combine_branches
+```
 
 <table>
   <thead>
@@ -28,52 +44,90 @@ A small Split/Add model shows what changes when Constant hiding runs before high
     </tr>
     <tr>
       <td>The split axis and shared bias are separate Constant nodes. Split outputs 1 and 0 feed inputs 0 and 1 of <code>combine_branches</code>.</td>
-      <td>The Constant edges are replaced by dtype and shape annotations at their original inputs. Both bias consumers show ID 3, and <code>combine_branches</code> has a red border.</td>
+      <td>Constant dtype and shape appear at the original inputs. Both bias consumers show ID 3, and <code>combine_branches</code> has a red border.</td>
     </tr>
   </tbody>
 </table>
 
-## Quick start
+Pass the IR XML with `--model` and an SVG path in an existing directory with `--output`. The loader looks for a sibling BIN with the same base name. Use `--weights` to specify a different file.
 
-Install Python 3.12 or newer and make sure `dot` is on `PATH`. The native executable comes with [Graphviz](https://graphviz.org/download/).
-
-From the repository root in PowerShell, create a virtual environment and install the project with its test dependencies.
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[test]"
-dot -V
-```
-
-Generate the example IR and render both views.
-
-```powershell
-New-Item -ItemType Directory -Force .cache/svg
-python -m examples.generate_split_model --output .cache/models/split/split.xml
-python -m model_graph_viewer --model .cache/models/split/split.xml --output .cache/svg/split-before.svg
-python -m model_graph_viewer --model .cache/models/split/split.xml --output .cache/svg/split-after.svg --pass hide-constants --pass highlight --highlight-name combine_branches
-```
-
-Use `--model` for the IR XML and `--output` for the SVG. The output directory must exist. The loader looks for a sibling BIN with the same base name. Use `--weights` for a different file. Run `python -m model_graph_viewer --help` for all options. The installed `model-graph-viewer` command exposes the same interface.
-
-## Transformation passes
-
-Omit `--pass` to see the loaded graph. Repeat it to run passes in the order given. Repeated uses of the same CLI pass share its option values. In Python, each pass instance can have its own configuration.
+Omit `--pass` for the original graph. Repeat it to set the order. Repeated uses of the same CLI pass share their options.
 
 | Pass | Behaviour |
 |---|---|
-| `highlight` | Adds a red border to every node whose name exactly matches a `--highlight-name` value. Matching is case-sensitive and includes duplicate names. |
-| `hide-constants` | Replaces outgoing Constant edges with dtype and shape annotations on the consumer's original input ports. It fills missing metadata from other edges on the same output, then from the Constant's attributes. When distinct operations share a Constant, each annotation carries the same node ID. A Constant node is removed once it has no visible connections. |
-| `focus` | Uses every exact `--focus-node` match as a seed for multi-source breadth-first search. It follows connections in both directions up to `--focus-hops` (default 2), then keeps the original directed edges whose endpoints are both in the retained neighbourhood. |
+| `highlight` | Outlines every exact, case-sensitive `--highlight-name` match in red. Repeat the option to select more names. |
+| `hide-constants` | Replaces outgoing Constant edges with dtype and shape at the original consumer ports. Missing metadata can come from other edges on the same output or the Constant's attributes. Distinct consumers of a shared Constant display its node ID. A Constant is removed once it has no visible connections. |
+| `focus` | Uses all exact `--focus-node` matches as seeds. Keeps nodes within `--focus-hops` (default 2) in either direction and retains directed edges between those nodes. |
 
-## TinyLlama focus
+The default routing mode is `routed`. Use `--routing compact` for straight edges or `--routing polyline` for native Graphviz polylines at any size. `--timeout SECONDS` sets a positive render budget (default 120 seconds). A timeout preserves any existing destination SVG. The CLI exits with 2 for invalid arguments and 1 for an execution failure.
 
-Netron 9.3.8 showed a large-graph layout notice for the TinyLlama FP16 IR, and its OpenVINO parser identified 22 query projections across 22 decoder layers. The two-hop view around the first query projection reduces the graph from **1,957 operations and 2,477 connections** after Constant hiding and highlighting to **10 operations and 9 connections**. It shows the normalization and weight-conversion inputs to the projection at their original ports.
+### Python API
+
+Use the model and output directory from the Split example. Pass instances run in the supplied order and can be configured independently.
+
+```python
+from model_graph_viewer.api import visualize
+from model_graph_viewer.passes import HideConstants, HighlightNodes
+
+visualize(
+    ".cache/models/split/split.xml",
+    ".cache/svg/split-python.svg",
+    passes=[HideConstants(), HighlightNodes(["combine_branches"])],
+)
+```
+
+Omit `passes` to export the original graph. Use `load_graph()`, `apply_passes()` and `render_svg()` when you need to inspect or edit the graph between stages.
+
+### Reproduce the pretrained examples
+
+The `person-detection-0202` detector uses FP16 IR from Open Model Zoo 2023.0. TinyLlama-1.1B-Chat-v1.0 uses the published FP16 IR at revision `88a9e6b`. Its BIN is about 2.2 GB. [Detector source](https://docs.openvino.ai/2024/notebooks/person-tracking-with-output.html#load-model) · [Pinned TinyLlama files](https://huggingface.co/OpenVINO/TinyLlama-1.1B-Chat-v1.0-fp16-ov/tree/88a9e6b)
+
+Run the download and rendering commands in the same PowerShell session.
+
+```powershell
+New-Item -ItemType Directory -Force -Path .cache/models/person-detection-0202, .cache/models/tinyllama, .cache/svg
+$detectorSource = 'https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0/models_bin/1/person-detection-0202/FP16'
+$llamaSource = 'https://huggingface.co/OpenVINO/TinyLlama-1.1B-Chat-v1.0-fp16-ov/resolve/88a9e6b'
+$detector = '.cache/models/person-detection-0202/person-detection-0202.xml'
+$llama = '.cache/models/tinyllama/openvino_model.xml'
+
+curl.exe --fail --location --retry 2 "$detectorSource/person-detection-0202.xml" --output $detector
+curl.exe --fail --location --retry 2 "$detectorSource/person-detection-0202.bin" --output .cache/models/person-detection-0202/person-detection-0202.bin
+curl.exe --fail --location --retry 2 "$llamaSource/openvino_model.xml" --output $llama
+curl.exe --fail --location --retry 2 "$llamaSource/openvino_model.bin" --output .cache/models/tinyllama/openvino_model.bin
+```
+
+Verify the downloads with `Get-FileHash -Algorithm SHA256 <path>`.
+
+| File | SHA-256 |
+|---|---|
+| Detector XML | `50fff87826a372356b33010a4b8a0676019118ca06d7f78317156bb044426aac` |
+| Detector BIN | `11599bdd44bf863d7d1783ed99b2bc406e7d6588ecd5b5ce8381e366cc634914` |
+| TinyLlama XML | `86e594d53e12ebe7ea85335828e363e8f550dadb661b99f7b3c2e59b6b604a10` |
+| TinyLlama BIN | `f2e830359ae60f25f3aaeea3a5207c5f5dedee0661dad32b9d679a00d6f3068f` |
+
+```powershell
+$projection = '__module.model.layers.0.self_attn.q_proj/ov_ext::linear/MatMul'
+
+python -m model_graph_viewer --model $detector --output .cache/svg/detector-before.svg
+python -m model_graph_viewer --model $detector --output .cache/svg/detector-after.svg --pass hide-constants --pass highlight --highlight-name Multiply_8742
+python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-before.svg
+python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-after.svg --pass hide-constants --pass highlight --highlight-name $projection
+```
+
+[Detector before](examples/svg/detector-before.svg) · [Detector after](examples/svg/detector-after.svg) · [TinyLlama before](examples/svg/tinyllama-before.svg) · [TinyLlama after](examples/svg/tinyllama-after.svg)
+
+To export TinyLlama yourself, run `optimum-cli export openvino --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --weight-format fp16 OUTPUT_DIR`. Exporter versions can change topology and names. The checked-in SVGs and benchmark counts use the pinned IR. [Optimum Intel export documentation](https://huggingface.co/docs/optimum-intel/openvino/export)
+
+### Optional TinyLlama focus pass
+
+Netron 9.3.8 showed a large-graph layout notice for this IR. Adding a two-hop focus around the first query projection reduces the transformed graph from **1,957 operations and 2,477 connections** to **10 operations and 9 connections**. The focused view shows the projection's normalization and weight-conversion inputs at their original ports.
+
+```powershell
+python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-focus.svg --pass hide-constants --pass highlight --highlight-name $projection --pass focus --focus-node $projection
+```
 
 [![Two-hop neighbourhood around TinyLlama's first query projection](examples/svg/tinyllama-focus.svg)](examples/svg/tinyllama-focus.svg)
-
-[Full baseline SVG](examples/svg/tinyllama-before.svg) · [Full SVG after Constant hiding and highlighting](examples/svg/tinyllama-after.svg)
 
 ## Architecture
 
@@ -81,41 +135,25 @@ Netron 9.3.8 showed a large-graph layout notice for the TinyLlama FP16 IR, and i
 flowchart TD
     CLI["CLI (cli.py)"] --> API["Python API (api.py)"]
     Client["Python caller"] --> API
-    API -->|"load_graph"| Loader["OpenVINO adapter (openvino_loader.py)"]
+    API --> Loader["OpenVINO adapter (openvino_loader.py)"]
     Loader -.->|"reads XML and BIN"| Runtime["OpenVINO Core"]
-    Loader -->|"builds"| Graph["Portable graph (graph.py)"]
+    Loader --> Graph["Portable graph (graph.py)"]
     Graph --> Passes["Ordered passes (passes.py)"]
     Passes --> Renderer["SVG renderer (renderer.py)"]
-    Renderer -->|"lays out DOT"| Dot["Graphviz dot"]
+    Renderer --> Dot["Graphviz dot"]
     Dot -->|"large routed graphs"| Router["Edge detours (svg_routing.py)"]
     Dot -->|"other rendering paths"| Outline["Round node corners (renderer.py)"]
     Router --> Outline
     Outline --> Output["SVG file"]
 ```
 
-The loader assigns graph-local integer IDs independently of operation names. Each edge stores both port indices and available tensor metadata. A consumer input holds one value, expressed as a visible edge or an inline Constant annotation. Unknown rank (`[...]`), unknown dimensions (`?`), bounded dimensions such as `1..8`, and scalars (`[]`) are represented distinctly. The pass runner validates the graph after each in-place transformation.
+Graph-local integer IDs distinguish operations with identical names. Each edge stores both port indices and available tensor metadata. A consumer input holds one value, represented by an edge or an inline Constant annotation. Unknown rank (`[...]`), unknown dimensions (`?`), bounded dimensions (`1..8`) and scalars (`[]`) are distinct. Passes edit the graph in place and the runner validates it after each pass. The focus pass uses multi-source breadth-first search.
 
-## Edge routing
+For smaller graphs, `routed` uses Graphviz splines. At **512 nodes or 1,500 visible edges**, it uses a bounded Graphviz layout and adjusts obstructed forward edges. The router groups overlapping node bounds into ranks and tests straight edges against unrelated boxes. For each intervening rank, it chooses the clear lane nearest the straight path at mid-rank, with two points of clearance. Bends are rounded in the gaps between ranks, preserving the source attachment and arrow tip.
 
-The default `--routing routed` mode uses native Graphviz splines on smaller graphs. With at least **512 nodes or 1,500 visible edges**, it uses a bounded Graphviz layout and adjusts obstructed forward edges in the resulting SVG.
+## Extensibility
 
-1. **Group node boxes into ranks.** Read the SVG bounding boxes and merge overlapping vertical spans into bands. The gaps between bands provide space for horizontal segments.
-2. **Detect obstructions.** Clip the straight edge to a candidate box's vertical span and check whether the resulting horizontal interval intersects the box. The endpoints' own boxes are excluded.
-3. **Choose lanes greedily.** In each intervening rank, pick the nearest clear vertical lane to the straight path at mid-rank, with two points of clearance from node boxes. Connect lanes in the gaps, rounding bends within those gaps while retaining the source attachment and arrow tip.
-
-| SVG | Directed edges | Edges crossing an unrelated node box, straight | Routed |
-|---|---:|---:|---:|
-| TinyLlama baseline | 3,789 | 1,553 | 0 |
-| TinyLlama transformed | 2,477 | 884 | 0 |
-| Deep residual benchmark | 1,348 | 449 | 0 |
-
-Each edge counts once if any segment intersects an unrelated node rectangle inset by two points to exclude border contact. Rounded bends were checked to stay within the gaps between ranks. The `compact` and `routed` outputs preserve the same directed port connections.
-
-Use `--routing compact` for straight edges, or `--routing polyline` to delegate routing to Graphviz at any size. `--timeout SECONDS` sets the positive rendering budget, which defaults to 120 seconds. On timeout, any existing destination SVG stays intact. The CLI returns 2 for invalid arguments and 1 for an execution failure.
-
-## Extend the viewer
-
-A pass needs an `apply(graph: Graph) -> None` method. This example marks nodes with more than one visible consumer after Constant hiding. Run it from the repository root after the quick start.
+Implement `apply(graph: Graph) -> None` and pass an instance to `apply_passes()` or `visualize()`. This example marks nodes with more than one visible consumer after Constant hiding. Run it after the Split example.
 
 ```python
 from collections import defaultdict
@@ -140,23 +178,21 @@ apply_passes(graph, [HideConstants(), MarkFanOut()])
 render_svg(graph, ".cache/svg/split-fanout.svg")
 ```
 
-The Split node is outlined in orange because it feeds two distinct operations. For a single call, `visualize()` combines loading, pass execution, and rendering.
-
-An adapter for a format such as ONNX would convert its operations and tensors into the same `Graph`, assigning unique IDs and resolving each connection to both port indices. It could then use the existing passes and renderer. Exposing it through `load_graph()` and the CLI would require adding format dispatch.
+To support a format such as ONNX, write an adapter that maps operations and tensors to the same `Graph`. Assign unique IDs and resolve both port indices for each connection. The passes and renderer can then be reused. Add format dispatch to `load_graph()` to expose the adapter through the public API and CLI.
 
 ## Testing
 
-**73 automated tests passed** with the tool versions listed below. Run them with `dot` on `PATH`.
+**73 automated tests passed** with pytest 9.2.0 in the reference Windows environment listed under [Performance](#performance). Run them with `dot` on `PATH`.
 
 ```powershell
 python -m pytest
 ```
 
-Unit tests exercise graph invariants and passes on small in-memory graphs. Integration tests serialize small OpenVINO models and run the Python API and CLI through SVG export. Regressions cover reversed parallel ports, dynamic shapes, missing weights, shared Constant metadata, literal Graphviz escapes, rounded node borders, curved detours that preserve port attachments, and preserving an existing output after a timeout. SVG checks inspect structure and coordinates without relying on screenshot matching.
+Unit tests cover graph invariants, parallel port connections, dynamic shapes, shared Constant metadata and pass order on small graphs. Integration tests serialize OpenVINO models and run the Python API and CLI through SVG export. SVG checks cover labels, highlighting, curved detours and port attachments. Error cases include missing weights and preserving an existing output after a timeout.
 
-## Benchmarks
+## Performance
 
-Measured on Windows 11 build 26300, Intel Core Ultra 9 185H (22 logical CPUs), and 31.5 GiB RAM, using Python 3.12.10, OpenVINO 2026.4.1, the Graphviz Python package 0.21, and native `dot` 16.1.2. Each time is the median of three sequential wall-clock runs per configuration with local inputs. Timings exclude downloads and Python startup. Transformed runs hide Constants before highlighting.
+Measured on Windows 11 build 26300, Intel Core Ultra 9 185H (22 logical CPUs), and 31.5 GiB RAM, with Python 3.12.10, OpenVINO 2026.4.1, Graphviz's Python package 0.21, and native `dot` 16.1.2. Each time is the median of three sequential wall-clock runs with local inputs. Times exclude downloads and Python startup. Transformed runs hide Constants before highlighting.
 
 | Model and passes | Input nodes / edges | SVG nodes / edges | Load and extract (s) | Passes (s) | Render and export (s) | SVG (MiB) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -168,12 +204,20 @@ Measured on Windows 11 build 26300, Intel Core Ultra 9 185H (22 logical CPUs), a
 | Deep residual graph, routed | 900 / 1,348 | 900 / 1,348 | 0.004 | <0.001 | 8.028 | 22.77 |
 | Deep residual graph, compact | 900 / 1,348 | 900 / 1,348 | 0.004 | <0.001 | 6.091 | 1.58 |
 
-Layout and export dominate the TinyLlama run. The 5,000-node synthetic graph has mostly short edges between adjacent layers. The 900-node residual chain has long skips from its first output, so its smaller graph takes longer to lay out. Rounded detours add SVG path commands at each bend. The residual SVG grows from 1.58 MiB in compact mode to 22.77 MiB in routed mode. For synthetic models, the load column measures graph construction.
+Layout and export dominate the TinyLlama runs. The 900-node residual graph renders more slowly than the 5,000-node layered graph because of its long skip connections. Rounded detours also add SVG path commands. For generated graphs, the load column measures graph construction.
+
+| SVG | Directed edges | Edges crossing unrelated nodes, compact | Routed |
+|---|---:|---:|---:|
+| TinyLlama baseline | 3,789 | 1,553 | 0 |
+| TinyLlama transformed | 2,477 | 884 | 0 |
+| Deep residual benchmark | 1,348 | 449 | 0 |
+
+An edge counts once when it crosses an unrelated node's bounding box inset by two points. Rounded bends stayed in the rank gaps, and both routing modes preserved the same named port connections.
 
 <details>
 <summary>Reproduce the benchmark environment and runs</summary>
 
-Use [Python 3.12.10 for Windows x64](https://www.python.org/downloads/release/python-31210/) and [Graphviz 16.1.2](https://gitlab.com/graphviz/graphviz/-/releases/16.1.2). The renderer requests Arial, as on the reference system.
+Use [Python 3.12.10 for Windows x64](https://www.python.org/downloads/release/python-31210/) and [Graphviz 16.1.2](https://gitlab.com/graphviz/graphviz/-/releases/16.1.2). The reference system used Arial.
 
 ```powershell
 py -3.12 -m venv .cache/benchmark-env
@@ -185,7 +229,7 @@ dot -V
 python -m pip check
 ```
 
-Check that `dot -V` reports `16.1.2 (20261121.0218)`. Use the checksummed IR files from [the model examples](#reproduce-the-model-examples). Run each benchmark command three times in sequence to compute the medians. Elapsed times vary with machine, file cache, and concurrent load.
+Check that `dot -V` reports `16.1.2 (20261121.0218)`. Use the [checksummed IR files](#reproduce-the-pretrained-examples) and run each command three times. Elapsed times vary with machine, file cache and concurrent load.
 
 ```powershell
 New-Item -ItemType Directory -Force .cache/benchmarks
@@ -206,46 +250,8 @@ For the straight-edge TinyLlama comparison, repeat both TinyLlama commands with 
 
 </details>
 
-## Reproduce the model examples
+## Known Limitations
 
-The detector uses FP16 IR from the [OpenVINO Open Model Zoo 2023.0 release](https://docs.openvino.ai/2024/notebooks/person-tracking-with-output.html#load-model). [Detector baseline SVG](examples/svg/detector-before.svg) · [Detector transformed SVG](examples/svg/detector-after.svg)
-
-TinyLlama uses the published FP16 IR at revision `88a9e6b`. Its BIN is about 2.2 GB. [Pinned TinyLlama files](https://huggingface.co/OpenVINO/TinyLlama-1.1B-Chat-v1.0-fp16-ov/tree/88a9e6b)
-
-```powershell
-New-Item -ItemType Directory -Force -Path .cache/models/person-detection-0202, .cache/models/tinyllama, .cache/svg
-$detectorSource = 'https://storage.openvinotoolkit.org/repositories/open_model_zoo/2023.0/models_bin/1/person-detection-0202/FP16'
-$llamaSource = 'https://huggingface.co/OpenVINO/TinyLlama-1.1B-Chat-v1.0-fp16-ov/resolve/88a9e6b'
-
-curl.exe --fail --location --retry 2 "$detectorSource/person-detection-0202.xml" --output .cache/models/person-detection-0202/person-detection-0202.xml
-curl.exe --fail --location --retry 2 "$detectorSource/person-detection-0202.bin" --output .cache/models/person-detection-0202/person-detection-0202.bin
-curl.exe --fail --location --retry 2 "$llamaSource/openvino_model.xml" --output .cache/models/tinyllama/openvino_model.xml
-curl.exe --fail --location --retry 2 "$llamaSource/openvino_model.bin" --output .cache/models/tinyllama/openvino_model.bin
-
-$detector = '.cache/models/person-detection-0202/person-detection-0202.xml'
-$llama = '.cache/models/tinyllama/openvino_model.xml'
-$projection = '__module.model.layers.0.self_attn.q_proj/ov_ext::linear/MatMul'
-
-python -m model_graph_viewer --model $detector --output .cache/svg/detector-before.svg
-python -m model_graph_viewer --model $detector --output .cache/svg/detector-after.svg --pass hide-constants --pass highlight --highlight-name Multiply_8742
-python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-before.svg
-python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-after.svg --pass hide-constants --pass highlight --highlight-name $projection
-python -m model_graph_viewer --model $llama --output .cache/svg/tinyllama-focus.svg --pass hide-constants --pass highlight --highlight-name $projection --pass focus --focus-node $projection
-```
-
-Compare each download with `Get-FileHash -Algorithm SHA256 <path>`.
-
-| File | SHA-256 |
-|---|---|
-| Detector XML | `50fff87826a372356b33010a4b8a0676019118ca06d7f78317156bb044426aac` |
-| Detector BIN | `11599bdd44bf863d7d1783ed99b2bc406e7d6588ecd5b5ce8381e366cc634914` |
-| TinyLlama XML | `86e594d53e12ebe7ea85335828e363e8f550dadb661b99f7b3c2e59b6b604a10` |
-| TinyLlama BIN | `f2e830359ae60f25f3aaeea3a5207c5f5dedee0661dad32b9d679a00d6f3068f` |
-
-An alternative export is `optimum-cli export openvino --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --weight-format fp16 OUTPUT_DIR`. Exporter versions can change topology and names. The checked-in SVGs and benchmark counts use the pinned IR. [Optimum Intel export documentation](https://huggingface.co/docs/optimum-intel/openvino/export)
-
-## Limitations
-
-- The loader represents control-flow operations by their outer ports. A future adapter could expose nested bodies as separate views.
-- Large routed graphs put tensor metadata in hover tooltips. Dense paths can still overlap one another, and the detours increase SVG size. Grouping repeated decoder blocks could make the full view easier to navigate.
-- The custom router targets forward edges in layered layouts. For feedback edges or overlapping ranks, use native `polyline` within the timeout. Font and Graphviz changes can shift node placement, so compare graph counts, port connections and metadata across environments.
+- Control-flow operations expose only their outer ports. A future adapter could show nested bodies as separate views.
+- Large routed graphs show tensor metadata in hover tooltips. Dense edges can overlap and detours increase file size. Grouping repeated decoder blocks could improve navigation.
+- The custom router targets forward edges in layered layouts. For feedback edges or overlapping ranks, try `--routing polyline`. Fonts and Graphviz versions can shift placement, so compare graph counts, port connections and metadata across environments.
