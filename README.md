@@ -13,6 +13,8 @@ cd nncf-model-graph-viewer
 
 Install Python 3.12 or newer and put the native [Graphviz](https://graphviz.org/download/) executable `dot` on `PATH`. From the repository root in PowerShell, create a virtual environment and install the project with its test dependencies.
 
+The reference environment uses native Graphviz 16.1.2. Older Graphviz versions may produce different SVG structures and cause some rendering tests to fail.
+
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
