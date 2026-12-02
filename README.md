@@ -4,6 +4,13 @@ Inspect an OpenVINO IR model as an SVG from the command line or Python. Each con
 
 ## Getting Started
 
+Clone the repository and navigate to the project directory:
+
+```powershell
+git clone https://github.com/Developere19/nncf-model-graph-viewer.git
+cd nncf-model-graph-viewer
+```
+
 Install Python 3.12 or newer and put the native [Graphviz](https://graphviz.org/download/) executable `dot` on `PATH`. From the repository root in PowerShell, create a virtual environment and install the project with its test dependencies.
 
 ```powershell
